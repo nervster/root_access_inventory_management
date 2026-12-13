@@ -93,6 +93,78 @@ func TestSyncImages(t *testing.T) {
 	}
 }
 
+// addCustomPhoto adds a custom photo (uploaded for the product, not of a plant) last in its order,
+// stored with content, and returns its ID.
+func (s *shopTest) addCustomPhoto(productID int64, content string) int64 {
+	s.t.Helper()
+	key := fmt.Sprintf("orgs/%d/products/%d/%s.jpg", s.org.ID, productID, content)
+	s.photos.files[key] = content
+	var id int64
+	err := s.db.QueryRow(s.t.Context(), `
+		INSERT INTO product_custom_photos (organization_id, product_id, storage_key, position)
+		VALUES ($1, $2, $3, (SELECT coalesce(max(position) + 1, 0) FROM product_custom_photos WHERE product_id = $2))
+		RETURNING id`, s.org.ID, productID, key).Scan(&id)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return id
+}
+
+func TestCustomPhotosComeFirst(t *testing.T) {
+	s := newShopTest(t)
+	s.connect()
+	product, _ := s.addProduct(0, "Studio Shot", map[string]*int{"Small Cup": cents(1200)})
+	leaf := s.addPhoto(product, "leaf")
+	s.choosePhotos(product, leaf)
+	studio, side := s.addCustomPhoto(product, "studio"), s.addCustomPhoto(product, "side")
+
+	// Custom photos lead, in their order (the first is the listing's main picture); chosen photos follow.
+	s.sync(product)
+	if got := s.images(); fmt.Sprint(got) != "[studio side leaf]" || s.fake.uploadCount != 3 {
+		t.Fatalf("images %v after %d uploads, want [studio side leaf], each uploaded once", got, s.fake.uploadCount)
+	}
+	leafMedia := s.onlyProduct().Media[2].ID
+
+	// Reordering the custom photos moves the store's images without uploading them again.
+	if _, err := s.db.Exec(t.Context(), `UPDATE product_custom_photos SET position = CASE id WHEN $1 THEN 1 ELSE 0 END WHERE product_id = $2`,
+		studio, product); err != nil {
+		t.Fatal(err)
+	}
+	s.sync(product)
+	if got := s.images(); fmt.Sprint(got) != "[side studio leaf]" || s.fake.uploadCount != 3 {
+		t.Errorf("after reordering: %v with %d uploads, want [side studio leaf] and still 3 uploads", got, s.fake.uploadCount)
+	}
+
+	// Deleting a custom photo takes only it off the store; the chosen photo keeps its Shopify image.
+	if _, err := s.db.Exec(t.Context(), "DELETE FROM product_custom_photos WHERE id = $1", side); err != nil {
+		t.Fatal(err)
+	}
+	s.sync(product)
+	if got := s.images(); fmt.Sprint(got) != "[studio leaf]" || s.onlyProduct().Media[1].ID != leafMedia {
+		t.Errorf("after deleting a custom photo: %v, want [studio leaf] with leaf's image kept", got)
+	}
+	var remembered int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM shopify_custom_media WHERE product_id = $1", product).Scan(&remembered); err != nil {
+		t.Fatal(err)
+	}
+	if remembered != 1 {
+		t.Errorf("%d custom photos remembered on the store, want 1 (studio)", remembered)
+	}
+}
+
+func TestCustomPhotoChangesQueueSync(t *testing.T) {
+	s := newShopTest(t)
+	s.connect()
+	product, _ := s.addProduct(0, "Queued Custom", map[string]*int{"Small Cup": cents(1200)})
+	if _, err := s.db.Exec(t.Context(), "DELETE FROM jobs"); err != nil {
+		t.Fatal(err)
+	}
+	s.addCustomPhoto(product, "studio")
+	if n := s.waitingJobs(JobSyncProduct, product); n != 1 {
+		t.Errorf("%d product syncs after adding a custom photo, want 1", n)
+	}
+}
+
 func TestImagesAddedInShopifyAreKept(t *testing.T) {
 	s := newShopTest(t)
 	s.connect()

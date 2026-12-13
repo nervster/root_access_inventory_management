@@ -27,7 +27,9 @@ type productResponse struct {
 	Tags          []string          `json:"tags"`        // e.g. Aroid, Rare: Shopify collections and search
 	CreatedAt     time.Time         `json:"createdAt"`
 	Variants      []variantResponse `json:"variants"` // smallest pot first
-	Images        []imageResponse   `json:"images"`   // in order; the first is the main image
+	Images        []imageResponse   `json:"images"`   // chosen plant photos, in order
+	// Uploaded for the product, in order. On Shopify they come before Images; the first is the main picture.
+	CustomPhotos []customPhotoResponse `json:"customPhotos"`
 }
 
 type imageResponse struct {
@@ -60,6 +62,14 @@ func (h handler) newProductResponse(ctx context.Context, p ProductWithVariants) 
 			return productResponse{}, err
 		}
 		response.Images[i] = imageResponse{PhotoID: image.PhotoID, ViewURL: viewURL}
+	}
+	response.CustomPhotos = make([]customPhotoResponse, len(p.CustomPhotos))
+	for i, photo := range p.CustomPhotos {
+		viewURL, err := h.photos.ViewURL(ctx, photo.StorageKey)
+		if err != nil {
+			return productResponse{}, err
+		}
+		response.CustomPhotos[i] = customPhotoResponse{ID: photo.ID, ViewURL: viewURL, UploadedBy: photo.UploadedByName, CreatedAt: photo.CreatedAt}
 	}
 	return response, nil
 }

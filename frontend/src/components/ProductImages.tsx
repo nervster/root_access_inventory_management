@@ -1,18 +1,24 @@
-import { useState } from 'react'
-import { useProductActions, useProductPhotoCandidates } from '../api/hooks'
+import { useRef, useState } from 'react'
+import { useCustomPhotoActions, useProductActions, useProductPhotoCandidates } from '../api/hooks'
 import type { ProductDto } from '../api/types'
 import { formatDate } from '../lib/format'
 import { Button, ErrorBanner, Loading } from './ui'
 
 const maxImages = 20
 
-/** A product's images in order, the first (main) one larger. */
+const maxCustomPhotos = 10
+
+/** A product's images in Shopify's order (custom photos, then chosen plant photos), the main one larger. */
 export function ProductImageStrip({ product }: { product: ProductDto }) {
-  if (product.images.length === 0) return null
+  const all = [
+    ...product.customPhotos.map((photo) => ({ key: `custom-${photo.id}`, viewUrl: photo.viewUrl })),
+    ...product.images.map((image) => ({ key: `plant-${image.photoId}`, viewUrl: image.viewUrl })),
+  ]
+  if (all.length === 0) return null
   return (
     <ul className="mb-3 flex gap-2 overflow-x-auto">
-      {product.images.map((image, i) => (
-        <li key={image.photoId} className="shrink-0">
+      {all.map((image, i) => (
+        <li key={image.key} className="shrink-0">
           <img
             src={image.viewUrl}
             alt={i === 0 ? `${product.title}, main image` : `${product.title}, image ${i + 1}`}
@@ -22,6 +28,90 @@ export function ProductImageStrip({ product }: { product: ProductDto }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/**
+ * Upload, order and delete a product's custom photos (not of any one plant, e.g. studio shots). Changes
+ * save at once. On Shopify they come before the photos chosen from plants.
+ */
+export function CustomPhotosEditor({ orgId, product, onDone }: { orgId: number; product: ProductDto; onDone: () => void }) {
+  const actions = useCustomPhotoActions(orgId, product.id)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const photos = product.customPhotos
+  const busy = actions.add.isPending || actions.reorder.isPending || actions.remove.isPending
+  const room = maxCustomPhotos - photos.length
+
+  const move = (index: number, by: -1 | 1) => {
+    const ids = photos.map((photo) => photo.id)
+    ;[ids[index], ids[index + by]] = [ids[index + by], ids[index]]
+    actions.reorder.mutate(ids)
+  }
+
+  return (
+    <div className="mb-3 space-y-3 rounded-lg border border-stone-200 p-3 dark:border-stone-800">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-sm font-medium">
+            Custom photos ({photos.length} of {maxCustomPhotos})
+          </p>
+          <p className="text-xs text-stone-500">Shown first on Shopify; the first is the listing's main picture. Plant photos follow.</p>
+        </div>
+        <Button variant="ghost" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+
+      {photos.length === 0 && <p className="text-sm text-stone-600 dark:text-stone-400">No custom photos yet.</p>}
+      <ol className="flex gap-2 overflow-x-auto">
+        {photos.map((photo, index) => (
+          <li key={photo.id} className="w-28 shrink-0 space-y-1">
+            <img src={photo.viewUrl} alt={index === 0 ? 'Main picture' : `Custom photo ${index + 1}`} className="size-28 rounded-lg object-cover" />
+            <div className="flex items-center justify-between text-xs">
+              <button type="button" aria-label={`Move custom photo ${index + 1} earlier`} className="px-1 disabled:opacity-30" disabled={busy || index === 0} onClick={() => move(index, -1)}>
+                ←
+              </button>
+              <button
+                type="button"
+                className="text-red-700 underline disabled:opacity-30 dark:text-red-400"
+                disabled={busy}
+                onClick={() => window.confirm('Delete this custom photo?') && actions.remove.mutate(photo.id)}
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                aria-label={`Move custom photo ${index + 1} later`}
+                className="px-1 disabled:opacity-30"
+                disabled={busy || index === photos.length - 1}
+                onClick={() => move(index, 1)}
+              >
+                →
+              </button>
+            </div>
+          </li>
+        ))}
+      </ol>
+
+      <ErrorBanner error={actions.add.error ?? actions.reorder.error ?? actions.remove.error} />
+      {/* No capture attribute: phones offer the photo library too, where edited studio shots live. */}
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        aria-label="Choose custom photos"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []).slice(0, room)
+          e.target.value = '' // so the same file can be chosen again
+          if (files.length > 0) actions.add.mutate(files)
+        }}
+      />
+      <Button disabled={busy || room <= 0} onClick={() => fileInput.current?.click()}>
+        {actions.add.isPending ? 'Uploading…' : room <= 0 ? `At most ${maxCustomPhotos}` : 'Add photos'}
+      </Button>
+    </div>
   )
 }
 
@@ -48,7 +138,11 @@ export function ProductImagePicker({ orgId, product, onDone }: { orgId: number; 
     <div className="mb-3 space-y-3 rounded-lg border border-stone-200 p-3 dark:border-stone-800">
       <div>
         <p className="text-sm font-medium">Images, in order ({selected.length})</p>
-        <p className="text-xs text-stone-500">The first is the main image customers see.</p>
+        <p className="text-xs text-stone-500">
+          {product.customPhotos.length > 0
+            ? 'On Shopify these follow the custom photos, which come first.'
+            : 'The first is the main image customers see (unless you add custom photos, which come first).'}
+        </p>
       </div>
       {selected.length === 0 ? (
         <p className="text-sm text-stone-600 dark:text-stone-400">None chosen. Tap photos below to add them.</p>
