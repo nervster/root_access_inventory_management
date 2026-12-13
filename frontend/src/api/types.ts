@@ -305,8 +305,19 @@ export interface ProductDto {
   createdAt: string
   /** Smallest pot first. */
   variants: VariantDto[]
-  /** In order; the first is the main image. */
+  /** Photos chosen from its plants, in order. On Shopify they follow the custom photos. */
   images: { photoId: number; viewUrl: string }[]
+  /** Uploaded for the product as a whole, in order. On Shopify they come first: the first is the main picture. */
+  customPhotos: CustomPhotoDto[]
+}
+
+export interface CustomPhotoDto {
+  id: number
+  /** A signed link, valid for an hour. */
+  viewUrl: string
+  /** Who uploaded it: their name (email if they have none), as it was then. */
+  uploadedBy: string | null
+  createdAt: string
 }
 
 export type ProductEventType = 'price_changed' | 'sku_added' | 'sku_deleted' | 'sku_changed' | 'details_changed'

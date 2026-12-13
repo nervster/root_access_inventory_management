@@ -116,7 +116,7 @@ func (s *Store) SyncProduct(ctx context.Context, orgID, productID int64) error {
 			return err
 		}
 
-		images, err := q.PhotosToSync(ctx, dbgen.PhotosToSyncParams{Shop: shop, OrganizationID: orgID, ProductID: productID})
+		images, err := imagesToSync(ctx, q, orgID, shop, productID)
 		if err != nil {
 			return err
 		}
@@ -141,8 +141,8 @@ type productSync struct {
 	photos   PhotoSource
 	product  dbgen.ProductToSyncRow
 	variants []dbgen.VariantsToSyncRow
-	images   []dbgen.PhotosToSyncRow // the chosen photos, in order
-	hasMedia bool                    // Plant Stock has put images on the store's copy before
+	images   []syncImage // custom photos, then the chosen plant photos, in order
+	hasMedia bool        // Plant Stock has put images on the store's copy before
 }
 
 func (p productSync) run(ctx context.Context) error {

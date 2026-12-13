@@ -18,11 +18,12 @@ var (
 )
 
 // ProductWithVariants is a product with its variants (one per pot size it's sold in), smallest pot
-// first, each with its live stock, and its images in order.
+// first, each with its live stock, its chosen plant photos in order, and its custom photos in order.
 type ProductWithVariants struct {
 	dbgen.ListProductsRow
-	Variants []dbgen.ListVariantsWithStockRow
-	Images   []dbgen.ListProductPhotosRow
+	Variants     []dbgen.ListVariantsWithStockRow
+	Images       []dbgen.ListProductPhotosRow
+	CustomPhotos []dbgen.ProductCustomPhoto
 }
 
 // Products lists orgID's products by title, with their variants and stock.
@@ -48,9 +49,17 @@ func (s *Store) Products(ctx context.Context, orgID int64) (products []ProductWi
 		for _, image := range images {
 			imagesOf[image.ProductID] = append(imagesOf[image.ProductID], image)
 		}
+		custom, err := q.ListCustomPhotos(ctx, dbgen.ListCustomPhotosParams{OrganizationID: orgID})
+		if err != nil {
+			return err
+		}
+		customOf := map[int64][]dbgen.ProductCustomPhoto{}
+		for _, photo := range custom {
+			customOf[photo.ProductID] = append(customOf[photo.ProductID], photo)
+		}
 		products = make([]ProductWithVariants, len(rows))
 		for i, row := range rows {
-			products[i] = ProductWithVariants{ListProductsRow: row, Variants: variantsOf[row.ID], Images: imagesOf[row.ID]}
+			products[i] = ProductWithVariants{ListProductsRow: row, Variants: variantsOf[row.ID], Images: imagesOf[row.ID], CustomPhotos: customOf[row.ID]}
 		}
 		return nil
 	})
@@ -69,7 +78,11 @@ func (s *Store) Product(ctx context.Context, orgID, productID int64) (product Pr
 			return err
 		}
 		images, err := q.ListProductPhotos(ctx, dbgen.ListProductPhotosParams{OrganizationID: orgID, ProductID: &productID})
-		product = ProductWithVariants{ListProductsRow: dbgen.ListProductsRow(row), Variants: variants, Images: images}
+		if err != nil {
+			return err
+		}
+		custom, err := q.ListCustomPhotos(ctx, dbgen.ListCustomPhotosParams{OrganizationID: orgID, ProductID: &productID})
+		product = ProductWithVariants{ListProductsRow: dbgen.ListProductsRow(row), Variants: variants, Images: images, CustomPhotos: custom}
 		return err
 	})
 	return product, err

@@ -112,9 +112,29 @@ LEFT JOIN shopify_media sm ON sm.product_id = pp.product_id AND sm.photo_id = pp
 WHERE pp.organization_id = @organization_id AND pp.product_id = @product_id
 ORDER BY pp.position;
 
+-- name: CustomPhotosToSync :many
+-- The product's custom photos in order (they come before the chosen photos), with the Shopify image
+-- each became, if already pushed.
+SELECT c.id AS custom_photo_id, c.storage_key, cm.shopify_media_id
+FROM product_custom_photos c
+LEFT JOIN shopify_custom_media cm ON cm.custom_photo_id = c.id AND cm.shop = @shop
+WHERE c.organization_id = @organization_id AND c.product_id = @product_id
+ORDER BY c.position;
+
 -- name: HasShopifyMedia :one
 -- Whether Plant Stock has put images on the store's copy (then it keeps them matching, even at none).
-SELECT EXISTS (SELECT 1 FROM shopify_media WHERE product_id = @product_id AND shop = @shop);
+SELECT EXISTS (SELECT 1 FROM shopify_media m WHERE m.product_id = @product_id AND m.shop = @shop
+               UNION ALL
+               SELECT 1 FROM shopify_custom_media cm WHERE cm.product_id = @product_id AND cm.shop = @shop);
+
+-- name: SaveShopifyCustomMedia :exec
+INSERT INTO shopify_custom_media (organization_id, product_id, custom_photo_id, shop, shopify_media_id)
+VALUES (@organization_id, @product_id, @custom_photo_id, @shop, @shopify_media_id)
+ON CONFLICT (custom_photo_id, shop) DO UPDATE SET shopify_media_id = excluded.shopify_media_id;
+
+-- name: ForgetOtherShopifyCustomMedia :exec
+DELETE FROM shopify_custom_media
+WHERE product_id = @product_id AND shop = @shop AND NOT custom_photo_id = ANY(@keep::bigint[]);
 
 -- name: SaveShopifyMedia :exec
 INSERT INTO shopify_media (organization_id, product_id, photo_id, shop, shopify_media_id)
