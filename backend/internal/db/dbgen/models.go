@@ -612,6 +612,17 @@ type Product struct {
 	Tags           []string
 }
 
+type ProductCustomPhoto struct {
+	ID             int64
+	OrganizationID int64
+	ProductID      int64
+	StorageKey     string
+	Position       int32
+	UploadedBy     *int64
+	UploadedByName *string
+	CreatedAt      time.Time
+}
+
 type ProductEvent struct {
 	ID             int64
 	OrganizationID int64
@@ -696,6 +707,14 @@ type ShopifyConnection struct {
 	OrdersError           *string
 	DriftCheckedAt        *time.Time
 	DriftDifferences      []byte
+}
+
+type ShopifyCustomMedium struct {
+	OrganizationID int64
+	ProductID      int64
+	CustomPhotoID  int64
+	Shop           string
+	ShopifyMediaID string
 }
 
 type ShopifyMedium struct {

@@ -10,6 +10,64 @@ import (
 	"time"
 )
 
+const customPhotosToSync = `-- name: CustomPhotosToSync :many
+SELECT c.id AS custom_photo_id, c.storage_key, cm.shopify_media_id
+FROM product_custom_photos c
+LEFT JOIN shopify_custom_media cm ON cm.custom_photo_id = c.id AND cm.shop = $1
+WHERE c.organization_id = $2 AND c.product_id = $3
+ORDER BY c.position
+`
+
+type CustomPhotosToSyncParams struct {
+	Shop           string
+	OrganizationID int64
+	ProductID      int64
+}
+
+type CustomPhotosToSyncRow struct {
+	CustomPhotoID  int64
+	StorageKey     string
+	ShopifyMediaID *string
+}
+
+// The product's custom photos in order (they come before the chosen photos), with the Shopify image
+// each became, if already pushed.
+func (q *Queries) CustomPhotosToSync(ctx context.Context, arg CustomPhotosToSyncParams) ([]CustomPhotosToSyncRow, error) {
+	rows, err := q.db.Query(ctx, customPhotosToSync, arg.Shop, arg.OrganizationID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CustomPhotosToSyncRow{}
+	for rows.Next() {
+		var i CustomPhotosToSyncRow
+		if err := rows.Scan(&i.CustomPhotoID, &i.StorageKey, &i.ShopifyMediaID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const forgetOtherShopifyCustomMedia = `-- name: ForgetOtherShopifyCustomMedia :exec
+DELETE FROM shopify_custom_media
+WHERE product_id = $1 AND shop = $2 AND NOT custom_photo_id = ANY($3::bigint[])
+`
+
+type ForgetOtherShopifyCustomMediaParams struct {
+	ProductID int64
+	Shop      string
+	Keep      []int64
+}
+
+func (q *Queries) ForgetOtherShopifyCustomMedia(ctx context.Context, arg ForgetOtherShopifyCustomMediaParams) error {
+	_, err := q.db.Exec(ctx, forgetOtherShopifyCustomMedia, arg.ProductID, arg.Shop, arg.Keep)
+	return err
+}
+
 const forgetOtherShopifyMedia = `-- name: ForgetOtherShopifyMedia :exec
 DELETE FROM shopify_media
 WHERE product_id = $1 AND shop = $2 AND NOT photo_id = ANY($3::bigint[])
@@ -77,7 +135,9 @@ func (q *Queries) ForgetShopifyVariants(ctx context.Context, arg ForgetShopifyVa
 }
 
 const hasShopifyMedia = `-- name: HasShopifyMedia :one
-SELECT EXISTS (SELECT 1 FROM shopify_media WHERE product_id = $1 AND shop = $2)
+SELECT EXISTS (SELECT 1 FROM shopify_media m WHERE m.product_id = $1 AND m.shop = $2
+               UNION ALL
+               SELECT 1 FROM shopify_custom_media cm WHERE cm.product_id = $1 AND cm.shop = $2)
 `
 
 type HasShopifyMediaParams struct {
@@ -267,6 +327,31 @@ func (q *Queries) ProductsToSync(ctx context.Context, arg ProductsToSyncParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const saveShopifyCustomMedia = `-- name: SaveShopifyCustomMedia :exec
+INSERT INTO shopify_custom_media (organization_id, product_id, custom_photo_id, shop, shopify_media_id)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (custom_photo_id, shop) DO UPDATE SET shopify_media_id = excluded.shopify_media_id
+`
+
+type SaveShopifyCustomMediaParams struct {
+	OrganizationID int64
+	ProductID      int64
+	CustomPhotoID  int64
+	Shop           string
+	ShopifyMediaID string
+}
+
+func (q *Queries) SaveShopifyCustomMedia(ctx context.Context, arg SaveShopifyCustomMediaParams) error {
+	_, err := q.db.Exec(ctx, saveShopifyCustomMedia,
+		arg.OrganizationID,
+		arg.ProductID,
+		arg.CustomPhotoID,
+		arg.Shop,
+		arg.ShopifyMediaID,
+	)
+	return err
 }
 
 const saveShopifyMedia = `-- name: SaveShopifyMedia :exec

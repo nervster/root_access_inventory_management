@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
+import { shrinkPhoto } from '../lib/images'
 import { useApi } from './client'
 import type {
   CreateOrganizationResponse,
@@ -420,6 +421,51 @@ export function useProductActions(orgId: number) {
     setImages: useMutation({
       mutationFn: ({ productId, photoIds }: { productId: number; photoIds: number[] }) =>
         api<ProductDto>(`/orgs/${orgId}/products/${productId}/photos`, { method: 'PUT', json: { photoIds } }),
+      onSuccess,
+    }),
+  }
+}
+
+/** Photo types the API accepts as they are; anything else (or anything too big) is converted to JPEG first. */
+const uploadableTypes = ['image/jpeg', 'image/png', 'image/webp']
+const maxUploadBytes = 10 << 20
+
+/**
+ * A product's custom photos: uploaded for the product as a whole (not of one plant). On Shopify they
+ * come first among its images, so the first is the listing's main picture.
+ */
+export function useCustomPhotoActions(orgId: number, productId: number) {
+  const api = useApi()
+  const client = useQueryClient()
+  const onSuccess = () => client.invalidateQueries({ queryKey: inventoryKeys.all(orgId) })
+  const path = `/orgs/${orgId}/products/${productId}/custom-photos`
+  return {
+    /** Uploads the files one after another, in the order given; each goes last. */
+    add: useMutation({
+      mutationFn: async (files: File[]) => {
+        for (const file of files) {
+          // Product photos are often edited studio shots: keep them as they are when the API takes them,
+          // so a PNG keeps its quality. Otherwise (e.g. HEIC, or too big) send a high-quality JPEG.
+          const photo = uploadableTypes.includes(file.type) && file.size <= maxUploadBytes ? file : await shrinkPhoto(file, 2048, 0.9)
+          const link = await api<{ uploadUrl: string; contentType: string; key: string }>(`${path}/upload-link`, {
+            method: 'POST',
+            json: { contentType: photo.type || 'image/jpeg' },
+          })
+          // Straight to storage: no API session token here, the link itself grants the upload.
+          const upload = await fetch(link.uploadUrl, { method: 'PUT', headers: { 'Content-Type': link.contentType }, body: photo })
+          if (!upload.ok) throw new Error(`The photo didn't upload (${upload.status}). Try again.`)
+          await api<ProductDto>(path, { method: 'POST', json: { key: link.key } })
+        }
+      },
+      onSettled: onSuccess, // also after a failure partway, to show the ones that made it
+    }),
+    /** Every custom photo, in the new order. */
+    reorder: useMutation({
+      mutationFn: (photoIds: number[]) => api<ProductDto>(`${path}/order`, { method: 'PUT', json: { photoIds } }),
+      onSuccess,
+    }),
+    remove: useMutation({
+      mutationFn: (photoId: number) => api<ProductDto>(`${path}/${photoId}`, { method: 'DELETE' }),
       onSuccess,
     }),
   }

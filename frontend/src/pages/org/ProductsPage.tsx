@@ -4,7 +4,7 @@ import { useMembership, useProductActions, useProducts } from '../../api/hooks'
 import { can } from '../../api/roles'
 import { Permissions, type ProductDto, type VariantDto } from '../../api/types'
 import { ProductHistory } from '../../components/ProductHistory'
-import { ProductImagePicker, ProductImageStrip } from '../../components/ProductImages'
+import { CustomPhotosEditor, ProductImagePicker, ProductImageStrip } from '../../components/ProductImages'
 import { Badge, Button, Card, ErrorBanner, Field, Input, Loading, Notice, PageHeader } from '../../components/ui'
 import { dollarsToCents, formatMoney } from '../../lib/format'
 
@@ -56,7 +56,8 @@ function ProductCard({ orgId, product, canSell }: { orgId: number; product: Prod
   const actions = useProductActions(orgId)
   const [editingPot, setEditingPot] = useState<number | null>(null)
   const [editingDetails, setEditingDetails] = useState(false)
-  const [choosingImages, setChoosingImages] = useState(false)
+  // One image panel open at a time: choosing plant photos, or the custom photos.
+  const [imagePanel, setImagePanel] = useState<'chosen' | 'custom' | null>(null)
   const stock = product.variants.reduce((sum, v) => sum + v.stock, 0)
 
   return (
@@ -91,8 +92,11 @@ function ProductCard({ orgId, product, canSell }: { orgId: number; product: Prod
             )}
           </div>
           {canSell && (
-            <div className="flex gap-1">
-              <Button variant="ghost" onClick={() => setChoosingImages(true)}>
+            <div className="flex flex-wrap gap-1">
+              <Button variant="ghost" onClick={() => setImagePanel('custom')}>
+                Custom photos
+              </Button>
+              <Button variant="ghost" onClick={() => setImagePanel('chosen')}>
                 Choose images
               </Button>
               <Button variant="ghost" onClick={() => setEditingDetails(true)}>
@@ -103,8 +107,10 @@ function ProductCard({ orgId, product, canSell }: { orgId: number; product: Prod
         </div>
       )}
 
-      {choosingImages ? (
-        <ProductImagePicker orgId={orgId} product={product} onDone={() => setChoosingImages(false)} />
+      {imagePanel === 'chosen' ? (
+        <ProductImagePicker orgId={orgId} product={product} onDone={() => setImagePanel(null)} />
+      ) : imagePanel === 'custom' ? (
+        <CustomPhotosEditor orgId={orgId} product={product} onDone={() => setImagePanel(null)} />
       ) : (
         <ProductImageStrip product={product} />
       )}
