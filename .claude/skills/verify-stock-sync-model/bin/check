@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Model-checks the stock-sync model with TLC and says plainly what it found.
+# Usage: check [Scoped|AdminFulfill|FulfillGap]   (default Scoped, the gate)
+# Exit 0: no invariant violated. Exit 1: an invariant is violated (trace in the log). Exit 2: TLC didn't run.
+set -uo pipefail
+
+MODEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../model" && pwd)"
+TLA_VERSION=1.7.4
+TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+JAR="$HOME/.cache/tla/tla2tools-$TLA_VERSION.jar"
+CFG="${1:-Scoped}"
+[[ -f "$MODEL_DIR/$CFG.cfg" ]] || { echo "usage: check [Scoped|AdminFulfill|FulfillGap]" >&2; exit 2; }
+
+command -v java >/dev/null || { echo "check: needs Java 11+ (java -version)" >&2; exit 2; }
+if [[ ! -f "$JAR" ]]; then
+  mkdir -p "$(dirname "$JAR")"
+  curl -fsSL -o "$JAR" "https://github.com/tlaplus/tlaplus/releases/download/v$TLA_VERSION/tla2tools.jar" || exit 2
+fi
+echo "$TLA_SHA256  $JAR" | shasum -a 256 -c --status || { echo "check: $JAR has the wrong checksum" >&2; exit 2; }
+
+LOG="${TMPDIR:-/tmp}/stock-sync-$CFG.log"
+(cd "$MODEL_DIR" && java -XX:+UseParallelGC -jar "$JAR" -workers auto -metadir "${TMPDIR:-/tmp}/stock-sync-$CFG.states" \
+  -config "$CFG.cfg" StockSync.tla) >"$LOG" 2>&1
+
+grep -E "distinct states found" "$LOG" | tail -1
+if grep -q "Model checking completed. No error has been found." "$LOG"; then
+  echo "PASS  $CFG: no invariant violated. Full log: $LOG"
+  exit 0
+elif grep -q "is violated" "$LOG"; then
+  echo "FAIL  $CFG: $(grep -m1 'is violated' "$LOG"). Trace (steps):"
+  grep -E "^State [0-9]+: <" "$LOG" | sed -E 's/ line [0-9].*//'
+  echo "Full trace with every variable: $LOG"
+  exit 1
+else
+  echo "ERROR $CFG: TLC didn't finish (parse or model error). Log: $LOG"
+  tail -20 "$LOG"
+  exit 2
+fi

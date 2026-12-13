@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Starts, checks, drives and tears down a throwaway Plant Stock instance for verification.
+# Every run gets its own database, storage bucket, API port and web port, so runs never touch the
+# developer's own instance (localhost:8080 / :5173) or each other. See ../SKILL.md.
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$SKILL_DIR/../../.." && pwd)"
+STATE="${VERIFY_STATE_DIR:-$HOME/.cache/plant-stock-verify}"
+HARNESS="$SKILL_DIR/harness"
+VERIFY_EMAIL="verify+clerk_test@example.com"
+
+usage() {
+  cat <<EOF
+usage: verify <command>
+  up                     start a new run; prints its id (pass it as VERIFY_RUN=<id> to the commands below)
+  doctor                 read-only check that the run is worth driving
+  api METHOD PATH [JSON] call the run's API as the verify user (Owner of "Verify Nursery")
+  browser SCRIPT [--label=name] [--desktop] [--headed] [--video]
+                         sign in in Chrome and run a drive script; evidence goes to the run's evidence dir
+  sql 'SELECT …'         read the run's database (psql, as the nms superuser, so RLS doesn't apply)
+  logs [api|worker|web]  tail a process log
+  down                   stop the run's processes, drop its database and bucket; keeps evidence
+  list                   runs that exist on this machine
+EOF
+}
+
+die() { echo "verify: $*" >&2; exit 1; }
+
+load_run() {
+  [[ -n "${VERIFY_RUN:-}" ]] || die "set VERIFY_RUN=<id> (from \`verify up\`; \`verify list\` shows runs)"
+  RUN_DIR="$STATE/runs/$VERIFY_RUN"
+  [[ -f "$RUN_DIR/run.env" ]] || die "no run $VERIFY_RUN in $STATE/runs"
+  # shellcheck disable=SC1091
+  set -a; source "$RUN_DIR/run.env"; set +a
+  EVIDENCE_DIR="$STATE/evidence/$VERIFY_RUN"
+}
+
+node_tool() {
+  REPO="$REPO" RUN_DIR="$RUN_DIR" EVIDENCE_DIR="$EVIDENCE_DIR" node "$HARNESS/tool.mjs" "$@"
+}
+
+compose() { docker compose --project-directory "$REPO" -f "$REPO/docker-compose.yml" "$@"; }
+
+free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+
+wait_for() { # url seconds
+  local url=$1 seconds=$2
+  for _ in $(seq "$seconds"); do
+    curl -fsS -o /dev/null "$url" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+alive() { [[ -n "${1:-}" ]] && kill -0 "$1" 2>/dev/null; }
+
+cmd_up() {
+  command -v docker >/dev/null || die "docker is not installed"
+  docker info >/dev/null 2>&1 || die "Docker isn't running (open -a Docker, then retry)"
+  [[ -d "/Applications/Google Chrome.app" ]] || die "Google Chrome is needed for browser drives"
+  [[ -f "$REPO/.env" ]] || die "missing $REPO/.env (cp .env.example .env and fill in CLERK_SECRET_KEY)"
+  grep -q '^CLERK_SECRET_KEY=sk_test_' "$REPO/.env" || die "CLERK_SECRET_KEY in .env must be a test-instance key (sk_test_…)"
+  local pk
+  pk="$(grep -h '^VITE_CLERK_PUBLISHABLE_KEY=' "$REPO/frontend/.env.development.local" "$REPO/.env" 2>/dev/null | head -1 | cut -d= -f2-)"
+  [[ "$pk" == pk_test_* ]] || die "need VITE_CLERK_PUBLISHABLE_KEY=pk_test_… in frontend/.env.development.local"
+
+  [[ -d "$HARNESS/node_modules/playwright-core" ]] || (cd "$HARNESS" && npm install --silent --no-audit --no-fund)
+  [[ -d "$REPO/frontend/node_modules" ]] || (cd "$REPO/frontend" && npm install --silent --no-audit --no-fund)
+
+  # Shared dev services. Mailpit is optional: without it, emailed invitations just fail to send.
+  compose up -d --wait postgres storage >/dev/null
+  compose up -d mailpit >/dev/null 2>&1 || echo "verify: warning: Mailpit didn't start (port 1025 busy?); emails won't be caught" >&2
+
+  VERIFY_RUN="$(date +%Y%m%d-%H%M%S)-$RANDOM"
+  RUN_DIR="$STATE/runs/$VERIFY_RUN"
+  EVIDENCE_DIR="$STATE/evidence/$VERIFY_RUN"
+  mkdir -p "$RUN_DIR" "$EVIDENCE_DIR"
+  local db="nms_verify_${VERIFY_RUN//-/_}" api_port web_port
+  api_port="$(free_port)"
+  web_port="$(free_port)"
+  while [[ "$web_port" == "$api_port" ]]; do web_port="$(free_port)"; done
+  cat >"$RUN_DIR/run.env" <<EOF
+VERIFY_RUN=$VERIFY_RUN
+DB_NAME=$db
+BUCKET=nms-verify-${VERIFY_RUN//_/-}
+API_PORT=$api_port
+WEB_PORT=$web_port
+GIT_REV=$(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet HEAD -- . 2>/dev/null || echo "+dirty")
+EOF
+  load_run
+  echo "verify: run $VERIFY_RUN (api :$API_PORT, web :$WEB_PORT, db $DB_NAME)" >&2
+
+  compose exec -T postgres createdb -U nms "$DB_NAME"
+
+  echo "verify: building the API, worker and web app from the working tree…" >&2
+  (cd "$REPO/backend" && go build -o "$RUN_DIR/api" ./cmd/api && go build -o "$RUN_DIR/worker" ./cmd/worker)
+  (cd "$REPO/frontend" && VITE_CLERK_PUBLISHABLE_KEY="$pk" npx vite build --outDir "$RUN_DIR/web" --emptyOutDir --logLevel error)
+
+  # Shopify stays off (an empty SHOPIFY_CLIENT_ID wins over .env): verification never talks to a store.
+  local app_env=(
+    DATABASE_URL="postgres://nms:nms_dev@localhost:5433/$DB_NAME?sslmode=disable"
+    APP_URL="http://localhost:$WEB_PORT"
+    PLATFORM_ADMIN_EMAILS="$VERIFY_EMAIL"
+    STORAGE_ENDPOINT="http://localhost:8333"
+    STORAGE_BUCKET="$BUCKET"
+    SHOPIFY_CLIENT_ID=""
+  )
+  # Run from backend/ so the API finds the repo's .env (for CLERK_SECRET_KEY) as it does for `make run`.
+  # Each `&` is on a single command so the recorded PID is the process itself, not a wrapper shell.
+  cd "$REPO/backend"
+  env "${app_env[@]}" PORT="$API_PORT" nohup "$RUN_DIR/api" >"$RUN_DIR/api.log" 2>&1 </dev/null &
+  echo "API_PID=$!" >>"$RUN_DIR/run.env"
+  env "${app_env[@]}" nohup "$RUN_DIR/worker" >"$RUN_DIR/worker.log" 2>&1 </dev/null &
+  echo "WORKER_PID=$!" >>"$RUN_DIR/run.env"
+  nohup node "$HARNESS/serve.mjs" "$RUN_DIR/web" "$WEB_PORT" "$API_PORT" >"$RUN_DIR/web.log" 2>&1 </dev/null &
+  echo "WEB_PID=$!" >>"$RUN_DIR/run.env"
+  cd "$REPO"
+  load_run
+
+  wait_for "http://localhost:$API_PORT/api/health" 60 || { tail -20 "$RUN_DIR/api.log" >&2; die "API didn't become healthy (log above); run VERIFY_RUN=$VERIFY_RUN verify down"; }
+  wait_for "http://localhost:$WEB_PORT/api/health" 15 || die "web server didn't start; see $RUN_DIR/web.log"
+
+  # Ready means usable: a signed-in Owner with a nursery and pot sizes, not just a process answering.
+  node_tool seed >&2 || die "seeding failed; run VERIFY_RUN=$VERIFY_RUN verify down"
+  load_run
+  echo "verify: ready. app http://localhost:$WEB_PORT  nursery /orgs/$ORG_ID  evidence $EVIDENCE_DIR" >&2
+  echo "$VERIFY_RUN"
+}
+
+cmd_doctor() {
+  load_run
+  local ok=1
+  check() { if eval "$2" >/dev/null 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; ok=0; fi; }
+  check "api process $API_PID is ours and alive" "alive $API_PID && ps -p $API_PID -o command= | grep -q '$RUN_DIR/api'"
+  check "worker process $WORKER_PID alive" "alive $WORKER_PID"
+  check "web server $WEB_PID alive" "alive $WEB_PID"
+  check "api :$API_PORT healthy" "curl -fsS http://localhost:$API_PORT/api/health"
+  check "web :$WEB_PORT serves the app and proxies /api" "curl -fsS http://localhost:$WEB_PORT/ | grep -q '<div id=\"root\"' && curl -fsS http://localhost:$WEB_PORT/api/health"
+  check "database $DB_NAME exists" "compose exec -T postgres psql -U nms -d $DB_NAME -tAc 'select 1'"
+  check "verify user is Owner of nursery $ORG_ID (session token accepted)" \
+    "node_tool api GET /api/me | grep -q '\"organizationId\": $ORG_ID'"
+  check "Shopify is off for this run" "grep -q 'Shopify is off' $RUN_DIR/api.log"
+  if curl -fs -o /dev/null http://localhost:8025; then echo "ok    mailpit http://localhost:8025"; else echo "warn  mailpit not reachable; emails aren't caught"; fi
+  local now; now="$(git -C "$REPO" rev-parse --short HEAD)"
+  echo "info  built from $GIT_REV (HEAD now $now; rebuild with a new run if you changed code since)"
+  [[ $ok == 1 ]] || { echo "doctor: not worth driving; fix the FAIL lines or start a new run"; return 1; }
+  echo "doctor: healthy"
+}
+
+cmd_down() {
+  load_run
+  for pid in "${WEB_PID:-}" "${WORKER_PID:-}" "${API_PID:-}"; do
+    alive "$pid" && kill "$pid" 2>/dev/null || true
+  done
+  sleep 1
+  compose exec -T postgres dropdb -U nms --if-exists --force "$DB_NAME" || echo "verify: couldn't drop $DB_NAME" >&2
+  echo "s3.bucket.delete -name $BUCKET" | compose exec -T storage weed shell >/dev/null 2>&1 || echo "verify: couldn't delete bucket $BUCKET" >&2
+  rm -rf "$RUN_DIR"
+  echo "verify: run $VERIFY_RUN removed; evidence kept in $EVIDENCE_DIR"
+}
+
+cmd_list() {
+  shopt -s nullglob
+  for dir in "$STATE"/runs/*/; do
+    local id; id="$(basename "$dir")"
+    # shellcheck disable=SC1091
+    ( set -a; source "$dir/run.env"; set +a
+      state=stopped; alive "${API_PID:-}" && state=running
+      echo "$id  $state  web http://localhost:$WEB_PORT  org ${ORG_ID:-?}  built $GIT_REV" )
+  done
+}
+
+command="${1:-}"; shift || true
+case "$command" in
+  up) cmd_up ;;
+  doctor) cmd_doctor ;;
+  api) load_run; node_tool api "$@" ;;
+  browser) load_run; node_tool browser "$@" ;;
+  sql) load_run; compose exec -T postgres psql -U nms -d "$DB_NAME" -c "$1" ;;
+  logs) load_run; tail -n 100 "$RUN_DIR/${1:-api}.log" ;;
+  down) cmd_down ;;
+  list) cmd_list ;;
+  *) usage; [[ -z "$command" ]] || exit 2 ;;
+esac
