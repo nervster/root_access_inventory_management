@@ -11,7 +11,8 @@ export function PlantPhotos({ orgId, barcode }: { orgId: number; barcode: string
   const membership = useMembership(orgId)
   const photos = usePlantPhotos(orgId, barcode)
   const actions = usePlantPhotoActions(orgId, barcode)
-  const fileInput = useRef<HTMLInputElement>(null)
+  const cameraInput = useRef<HTMLInputElement>(null)
+  const libraryInput = useRef<HTMLInputElement>(null)
   const [caption, setCaption] = useState('')
   const [preparing, setPreparing] = useState(false)
   const [prepareError, setPrepareError] = useState<unknown>(null)
@@ -44,7 +45,7 @@ export function PlantPhotos({ orgId, barcode }: { orgId: number; barcode: string
           </div>
           {/* capture opens the back camera on phones; computers get a file picker. */}
           <input
-            ref={fileInput}
+            ref={cameraInput}
             type="file"
             accept="image/*"
             capture="environment"
@@ -55,8 +56,23 @@ export function PlantPhotos({ orgId, barcode }: { orgId: number; barcode: string
               if (file) upload(file)
             }}
           />
-          <Button disabled={busy} onClick={() => fileInput.current?.click()}>
-            {preparing ? 'Preparing…' : actions.add.isPending ? 'Uploading…' : 'Add photo'}
+          {/* No capture: phones and tablets offer the photo library, so edited photos can be used. */}
+          <input
+            ref={libraryInput}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) upload(file)
+            }}
+          />
+          <Button disabled={busy} onClick={() => cameraInput.current?.click()}>
+            {preparing ? 'Preparing…' : actions.add.isPending ? 'Uploading…' : 'Take photo'}
+          </Button>
+          <Button disabled={busy} onClick={() => libraryInput.current?.click()}>
+            Choose from library
           </Button>
         </div>
       )}
