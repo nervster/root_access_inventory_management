@@ -649,3 +649,106 @@ func (s *Store) UpdateOrderPickup(ctx context.Context, orgID, orderID int64) err
 	}
 	return nil
 }
+
+// lookupPageURL is where customers look up their order (the My pickup page in the theme). It's the
+// same for every order; Root Access HTX is the only nursery for now.
+const lookupPageURL = "https://rootaccesshtx.com/pages/my-pickup"
+
+const prepareForPickupMutation = `mutation PrepareForPickup($input: FulfillmentOrderLineItemsPreparedForPickupInput!) {
+  fulfillmentOrderLineItemsPreparedForPickup(input: $input) { userErrors { field message } }
+}`
+
+func (s *Store) notifyOrderReadyJob(ctx context.Context, job jobs.Job) error {
+	var payload struct {
+		OrderID int64 `json:"orderId"`
+	}
+	if err := json.Unmarshal(job.Payload, &payload); err != nil {
+		return err
+	}
+	return s.NotifyOrderReady(ctx, job.OrganizationID, payload.OrderID)
+}
+
+// NotifyOrderReady has Shopify email the customer that the order is ready. It first puts what the email
+// needs on the Shopify order as metafields (plant_stock.locker_code and plant_stock.lookup_url, for the
+// "Ready for local pickup" template; the pickup time is already in the Pickup date and Pickup window
+// attributes), then marks the order's open fulfillment orders prepared for pickup, which makes Shopify
+// send that email. Safe to run twice: the metafields are overwritten, and a fulfillment order already
+// prepared is no longer open, so the customer isn't emailed again.
+func (s *Store) NotifyOrderReady(ctx context.Context, orgID, orderID int64) error {
+	var order dbgen.Order
+	err := db.InTenant(ctx, s.conn, orgID, func(q *dbgen.Queries) (err error) {
+		order, err = q.GetOrder(ctx, dbgen.GetOrderParams{OrganizationID: orgID, ID: orderID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && order.Status != "ready_for_pickup" {
+		return nil // gone, or no longer ready (moved back, picked up or cancelled)
+	} else if err != nil {
+		return err
+	}
+	shop, token, err := s.accessToken(ctx, orgID)
+	if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrReconnect) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if shop != order.Shop {
+		return nil // connected to a different store now; the order belongs to the old one
+	}
+
+	metafield := func(key, value string) map[string]string {
+		return map[string]string{"namespace": "plant_stock", "key": key, "type": "single_line_text_field", "value": value}
+	}
+	var updated struct {
+		OrderUpdate struct {
+			UserErrors []struct {
+				Message string `json:"message"`
+			} `json:"userErrors"`
+		} `json:"orderUpdate"`
+	}
+	input := map[string]any{"id": order.ShopifyOrderID, "metafields": []map[string]string{
+		metafield("locker_code", order.LockerCode), metafield("lookup_url", lookupPageURL)}}
+	if err := s.app.GraphQL(ctx, shop, token, orderUpdateMutation, map[string]any{"input": input}, &updated); err != nil {
+		return fmt.Errorf("update order metafields: %w", err)
+	}
+	if errs := updated.OrderUpdate.UserErrors; len(errs) > 0 {
+		return fmt.Errorf("update order metafields %s: %s", order.Name, errs[0].Message)
+	}
+
+	var data struct {
+		Order *struct {
+			FulfillmentOrders struct {
+				Nodes []struct{ ID, Status string } `json:"nodes"`
+			} `json:"fulfillmentOrders"`
+		} `json:"order"`
+	}
+	if err := s.app.GraphQL(ctx, shop, token, fulfillmentOrdersQuery, map[string]any{"id": order.ShopifyOrderID}, &data); err != nil {
+		return err
+	}
+	if data.Order == nil {
+		return nil // deleted in Shopify
+	}
+	var open []map[string]string
+	for _, fo := range data.Order.FulfillmentOrders.Nodes {
+		if fo.Status == "OPEN" {
+			open = append(open, map[string]string{"fulfillmentOrderId": fo.ID})
+		}
+	}
+	if len(open) == 0 {
+		return nil // already prepared (the customer was emailed), or fulfilled
+	}
+	var prepared struct {
+		Prepare struct {
+			UserErrors []struct {
+				Message string `json:"message"`
+			} `json:"userErrors"`
+		} `json:"fulfillmentOrderLineItemsPreparedForPickup"`
+	}
+	variables := map[string]any{"input": map[string]any{"lineItemsByFulfillmentOrder": open}}
+	if err := s.app.GraphQL(ctx, shop, token, prepareForPickupMutation, variables, &prepared); err != nil {
+		return err
+	}
+	if errs := prepared.Prepare.UserErrors; len(errs) > 0 {
+		return fmt.Errorf("shopify prepare %s for pickup: %s", order.Name, errs[0].Message)
+	}
+	return nil
+}

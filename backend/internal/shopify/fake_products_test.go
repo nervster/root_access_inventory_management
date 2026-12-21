@@ -80,10 +80,19 @@ func (f *fakeShopify) graphQL(w http.ResponseWriter, r *http.Request) {
 			Input struct {
 				ID               string
 				CustomAttributes []map[string]string
+				Metafields       []map[string]string
 			}
 		}
 		_ = json.Unmarshal(request.Variables, &variables)
-		findOrder()["customAttributes"] = variables.Input.CustomAttributes // replaces them all, like Shopify
+		if variables.Input.CustomAttributes != nil {
+			findOrder()["customAttributes"] = variables.Input.CustomAttributes // replaces them all, like Shopify
+		}
+		for _, m := range variables.Input.Metafields {
+			if findOrder()["metafields"] == nil {
+				findOrder()["metafields"] = map[string]string{}
+			}
+			findOrder()["metafields"].(map[string]string)[m["namespace"]+"."+m["key"]] = m["value"]
+		}
 		data = map[string]any{"orderUpdate": map[string]any{"userErrors": []gqlError{}}}
 	case strings.Contains(request.Query, "orderCancel("):
 		if f.cancelRefusal != "" {
@@ -124,9 +133,26 @@ func (f *fakeShopify) graphQL(w http.ResponseWriter, r *http.Request) {
 		status := "OPEN"
 		if f.fulfilled[variables.ID] {
 			status = "CLOSED"
+		} else if f.prepared[variables.ID] {
+			status = "IN_PROGRESS"
 		}
 		data = map[string]any{"order": map[string]any{"fulfillmentOrders": map[string]any{
 			"nodes": []map[string]string{{"id": variables.ID + "/FulfillmentOrder", "status": status}}}}}
+	case strings.Contains(request.Query, "fulfillmentOrderLineItemsPreparedForPickup("):
+		var variables struct {
+			Input struct {
+				LineItemsByFulfillmentOrder []struct{ FulfillmentOrderID string }
+			}
+		}
+		_ = json.Unmarshal(request.Variables, &variables)
+		if f.prepared == nil {
+			f.prepared = map[string]bool{}
+		}
+		for _, fo := range variables.Input.LineItemsByFulfillmentOrder {
+			f.prepared[strings.TrimSuffix(fo.FulfillmentOrderID, "/FulfillmentOrder")] = true
+			f.readyEmails++ // Shopify sends the "Ready for local pickup" email
+		}
+		data = map[string]any{"fulfillmentOrderLineItemsPreparedForPickup": map[string]any{"userErrors": []gqlError{}}}
 	case strings.Contains(request.Query, "fulfillmentCreate("):
 		var variables struct {
 			Fulfillment struct {

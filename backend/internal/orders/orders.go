@@ -32,6 +32,11 @@ const JobFulfillOrder = "shopify.fulfill_order"
 // Pickup window attributes), so the admin and the order status page show it (internal/shopify).
 const JobUpdateOrderPickup = "shopify.update_order_pickup"
 
+// JobNotifyOrderReady tells Shopify an order is ready for pickup (internal/shopify): it adds the locker
+// code and the lookup link to the order, then Shopify emails the customer its "Ready for local pickup"
+// notification.
+const JobNotifyOrderReady = "shopify.notify_order_ready"
+
 var (
 	ErrNotFound   = errors.New("order not found")
 	ErrWrongState = errors.New("the order isn't at that step")
@@ -73,11 +78,14 @@ func (s *Store) List(ctx context.Context, orgID int64, status string) (orders []
 }
 
 // MarkReady records that an order is ready for pickup (in the locker). It fails with ErrNotFound
-// or ErrWrongState (not waiting to be prepared).
+// or ErrWrongState (not waiting to be prepared). The worker then has Shopify email the customer.
 func (s *Store) MarkReady(ctx context.Context, orgID, orderID int64) error {
 	return db.InTenant(ctx, s.conn, orgID, func(q *dbgen.Queries) error {
 		_, err := q.MarkOrderReady(ctx, dbgen.MarkOrderReadyParams{OrganizationID: orgID, ID: orderID})
-		return s.stateError(ctx, q, orgID, orderID, err)
+		if err := s.stateError(ctx, q, orgID, orderID, err); err != nil {
+			return err
+		}
+		return jobs.Enqueue(ctx, q, orgID, JobNotifyOrderReady, map[string]int64{"orderId": orderID})
 	})
 }
 

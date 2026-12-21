@@ -37,6 +37,7 @@ func (s *Store) JobHandlers() map[string]jobs.Handler {
 		JobImportOrders:             s.importOrdersJob,
 		orders.JobFulfillOrder:      s.fulfillOrderJob,
 		orders.JobUpdateOrderPickup: s.updateOrderPickupJob,
+		orders.JobNotifyOrderReady:  s.notifyOrderReadyJob,
 		JobCheckDrift:               s.checkDriftJob,
 	}
 }

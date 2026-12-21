@@ -333,3 +333,32 @@ func TestMyPickupCancelSyncsStockOnceShopifyIsDone(t *testing.T) {
 		t.Errorf("%d stock syncs queued on re-reading the cancelled order, want 0", n)
 	}
 }
+
+func TestMarkReadyEmailsCustomerThroughShopify(t *testing.T) {
+	p := newPickupTest(t)
+	shopifyOrder, orderID := p.bookedOrder("#1001")
+	p.ordersRequest("staff", "POST", fmt.Sprintf("/orders/%d/ready", orderID), 204)
+	if p.waitingJobs(orders.JobNotifyOrderReady, 0) == 0 {
+		t.Fatal("no job queued to tell Shopify the order is ready")
+	}
+
+	var code string
+	if err := p.db.QueryRow(t.Context(), "SELECT locker_code FROM orders WHERE id = $1", orderID).Scan(&code); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // safe to run twice: one email
+		if err := p.store.NotifyOrderReady(t.Context(), p.org.ID, orderID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	metafields, _ := shopifyOrder["metafields"].(map[string]string)
+	if metafields["plant_stock.locker_code"] != code || metafields["plant_stock.lookup_url"] != lookupPageURL {
+		t.Errorf("metafields = %v, want the locker code %q and the lookup link", metafields, code)
+	}
+	if p.fake.readyEmails != 1 {
+		t.Errorf("ready emails = %d, want 1", p.fake.readyEmails)
+	}
+	if _, ok := shopifyOrder["customAttributes"].([]map[string]string); !ok {
+		t.Errorf("attributes = %v, want the pickup attributes kept", shopifyOrder["customAttributes"])
+	}
+}

@@ -49,6 +49,8 @@ type fakeShopify struct {
 	ordersError string                      // when set, the orders query fails with this message
 	lastSearch  string                      // the last orders query's search
 	fulfilled   map[string]bool             // orders fulfilled through the API, by ID (never notifying the customer)
+	prepared    map[string]bool             // orders prepared for pickup, by ID (Shopify emails the customer)
+	readyEmails int                         // "Ready for local pickup" emails Shopify would have sent
 	fulfillFail bool                        // when set, fulfillmentCreate fails
 	returns     map[string][]map[string]any // returns by order ID, as the Admin API returns them
 	refunds     map[string][]map[string]any // refunds by order ID
