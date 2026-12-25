@@ -63,7 +63,34 @@ func TestReceiveBatch(t *testing.T) {
 	var batches []batchResponse
 	_ = json.Unmarshal(n.expect("viewer", "GET", "/api/orgs/{org}/batches", "", 200).Body.Bytes(), &batches)
 	if len(batches) != 2 || batches[0].Code != "B-0002" {
-		t.Errorf("batches = %+v, want B-0002 then B-0001 (newest first)", batches)
+		t.Errorf("batches = %+v, want B-0002 then B-0001 (same plant: newest first)", batches)
+	}
+}
+
+func TestBatchesAreListedByPlantName(t *testing.T) {
+	n := newNursery(t)
+	cup := n.addPotSize("owner", `{"name":"Tissue Culture Cup","sellable":false}`)
+	var variegationID int64
+	if err := n.db.QueryRow(t.Context(), "SELECT id FROM variegations WHERE organization_id IS NULL ORDER BY id LIMIT 1").Scan(&variegationID); err != nil {
+		t.Fatal(err)
+	}
+	receive := func(plant, variegation, receivedOn string) {
+		n.receiveBatch("staff", fmt.Sprintf(`{"plantNameId":%d,"variegationId":%s,"potSizeId":%d,"quantity":1,"receivedOn":%q}`,
+			n.plantNameID(plant), variegation, cup.ID, receivedOn), 201)
+	}
+	receive("Alocasia baginda 'Dragon Scale'", fmt.Sprint(variegationID), "2026-10-04") // B-0001
+	receive("Monstera deliciosa", "null", "2026-10-05")                                 // B-0002
+	receive("Alocasia baginda 'Dragon Scale'", "null", "2026-10-01")                    // B-0003
+	receive("Alocasia baginda 'Dragon Scale'", "null", "2026-10-02")                    // B-0004
+
+	var batches []batchResponse
+	_ = json.Unmarshal(n.expect("viewer", "GET", "/api/orgs/{org}/batches", "", 200).Body.Bytes(), &batches)
+	var codes []string
+	for _, b := range batches {
+		codes = append(codes, b.Code)
+	}
+	if got := strings.Join(codes, ","); got != "B-0004,B-0003,B-0001,B-0002" {
+		t.Errorf("order = %s, want plain Dragon Scales newest first, the variegated one, then the Monstera", got)
 	}
 }
 

@@ -126,7 +126,7 @@ func barcodePrefix(slug string) string {
 	return strings.ToUpper(prefix.String())
 }
 
-// Batches lists orgID's batches, most recently received first.
+// Batches lists orgID's batches, A to Z by plant name.
 func (s *Store) Batches(ctx context.Context, orgID int64) (batches []BatchSummary, err error) {
 	err = db.InTenant(ctx, s.conn, orgID, func(q *dbgen.Queries) error {
 		batches, err = q.ListBatches(ctx, orgID)

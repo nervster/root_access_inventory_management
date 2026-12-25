@@ -3,6 +3,7 @@ package shopify
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 // addPhoto adds a photo of one of the product's plants, stored with content, and returns its ID.
@@ -190,5 +191,29 @@ func TestChoosingPhotosQueuesSync(t *testing.T) {
 	s.choosePhotos(product, photo)
 	if n := s.waitingJobs(JobSyncProduct, product); n != 1 {
 		t.Errorf("%d product syncs after choosing a photo, want 1", n)
+	}
+}
+
+// Each plant for sale has its latest photo on the store's product without anyone choosing it (migration
+// 00040), after the custom photos; a sold plant's photo comes off, without sending the others again.
+func TestSyncAutomaticPlantPhotos(t *testing.T) {
+	s := newShopTest(t)
+	s.connect()
+	product, _ := s.addProduct(0, "Photographed", map[string]*int{"Small Cup": cents(1200)})
+	plants := s.addPlants(product, "Small Cup", "for_sale", 2)
+	s.photographPlant(plants[0], "first", time.Now())
+	s.photographPlant(plants[1], "second", time.Now())
+	s.sync(product)
+	if got := s.images(); fmt.Sprint(got) != "[first second]" {
+		t.Errorf("images = %v, want each plant's latest photo", got)
+	}
+
+	uploads := s.fake.uploadCount
+	if _, err := s.db.Exec(t.Context(), "UPDATE plants SET status = 'sold' WHERE barcode = $1", plants[0]); err != nil {
+		t.Fatal(err)
+	}
+	s.sync(product)
+	if got := s.images(); fmt.Sprint(got) != "[second]" || s.fake.uploadCount != uploads {
+		t.Errorf("after a sale: images = %v (%d new uploads), want only the second plant's, not sent again", got, s.fake.uploadCount-uploads)
 	}
 }

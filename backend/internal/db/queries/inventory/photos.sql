@@ -34,8 +34,8 @@ WHERE pp.organization_id = @organization_id
 ORDER BY pp.product_id, pp.position;
 
 -- name: ProductPhotoCandidates :many
--- Photos that can be a product's images: of plants with the product's name and variegation, newest
--- first, and whether each is already chosen.
+-- Photos that can be a product's images: of growing or for-sale plants with the product's name and
+-- variegation (not ones sold, ordered or discarded), newest first, and whether each is already chosen.
 SELECT ph.id, ph.storage_key, ph.taken_at, ph.caption, p.barcode,
        EXISTS (SELECT 1 FROM product_photos pp WHERE pp.product_id = pr.id AND pp.photo_id = ph.id) AS chosen
 FROM products pr
@@ -43,7 +43,7 @@ JOIN plants p ON p.organization_id = pr.organization_id
              AND p.plant_name_id = pr.plant_name_id
              AND p.variegation_id IS NOT DISTINCT FROM pr.variegation_id
 JOIN plant_photos ph ON ph.plant_id = p.id
-WHERE pr.organization_id = @organization_id AND pr.id = @product_id
+WHERE pr.organization_id = @organization_id AND pr.id = @product_id AND p.status IN ('growing', 'for_sale')
 ORDER BY ph.taken_at DESC, ph.id DESC
 LIMIT 200;
 
@@ -55,7 +55,8 @@ JOIN plants p ON p.organization_id = pr.organization_id
              AND p.plant_name_id = pr.plant_name_id
              AND p.variegation_id IS NOT DISTINCT FROM pr.variegation_id
 JOIN plant_photos ph ON ph.plant_id = p.id
-WHERE pr.organization_id = @organization_id AND pr.id = @product_id AND ph.id = ANY(@photo_ids::bigint[]);
+WHERE pr.organization_id = @organization_id AND pr.id = @product_id AND p.status IN ('growing', 'for_sale')
+  AND ph.id = ANY(@photo_ids::bigint[]);
 
 -- name: ClearProductPhotos :exec
 DELETE FROM product_photos

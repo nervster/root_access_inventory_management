@@ -135,6 +135,17 @@ export interface DashboardDto {
   needsPrice: number
   /** Smallest first: the growth pipeline. */
   potSizes: { id: number; name: string; sellable: boolean; growing: number; forSale: number }[]
+  /**
+   * What selling everything for sale now would earn. Only present for roles that see financials.
+   * plants, costCents and valueCents leave out plants missing a cost or a price.
+   */
+  profit?: {
+    plants: number
+    costCents: number
+    valueCents: number
+    /** For sale, but their batch has no cost. */
+    needsCost: number
+  }
 }
 
 export type PlantStatus = 'growing' | 'for_sale' | 'held' | 'sold' | 'returned' | 'discarded'
