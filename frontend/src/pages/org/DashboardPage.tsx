@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router'
 import { useDashboard, useMembership, useOrganization } from '../../api/hooks'
 import type { DashboardDto } from '../../api/types'
-import { Card, ErrorBanner, Loading, PageHeader } from '../../components/ui'
+import { Card, ErrorBanner, Loading, Notice, PageHeader } from '../../components/ui'
 import { formatCount, formatMoney } from '../../lib/format'
 
 /** The nursery's home: inventory and sales at a glance. */
@@ -26,6 +26,8 @@ export function DashboardPage() {
           {formatCount(d.plants.forSale)} plant{d.plants.forSale === 1 ? '' : 's'} at their listed prices
         </p>
       </Card>
+
+      {d.profit && <PossibleProfit orgId={orgId} profit={d.profit} needsPrice={d.needsPrice} />}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label="Growing" value={d.plants.growing} />
@@ -58,6 +60,51 @@ export function DashboardPage() {
         </p>
       </Card>
     </div>
+  )
+}
+
+/** What the plants for sale cost, sell for, and would earn. Says which plants it had to leave out. */
+function PossibleProfit({ orgId, profit, needsPrice }: { orgId: number; profit: NonNullable<DashboardDto['profit']>; needsPrice: number }) {
+  const figures = [
+    ['Cost', profit.costCents],
+    ['Sale price', profit.valueCents],
+    ['Possible profit', profit.valueCents - profit.costCents],
+  ] as const
+  const linkClass = 'font-medium underline'
+  return (
+    <Card title="Possible profit">
+      <dl className="grid gap-3 sm:grid-cols-3">
+        {figures.map(([label, cents]) => (
+          <div key={label} className="flex items-baseline justify-between gap-2 sm:block">
+            <dt className="text-sm text-stone-600 dark:text-stone-400">{label}</dt>
+            <dd className="text-2xl font-semibold tabular-nums">{formatMoney(cents)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-sm text-stone-600 dark:text-stone-400">
+        If all {formatCount(profit.plants)} for-sale plant{profit.plants === 1 ? '' : 's'} with a cost and a price sell. Plants still growing
+        aren't counted.
+      </p>
+      {(profit.needsCost > 0 || needsPrice > 0) && (
+        <div className="mt-3">
+          <Notice>
+            Some for-sale plants are left out:{' '}
+            {profit.needsCost > 0 && (
+              <Link to={`/orgs/${orgId}/batches?cost=missing&status=forSale`} className={linkClass}>
+                {formatCount(profit.needsCost)} without a cost
+              </Link>
+            )}
+            {profit.needsCost > 0 && needsPrice > 0 && ', '}
+            {needsPrice > 0 && (
+              <Link to={`/orgs/${orgId}/products`} className={linkClass}>
+                {formatCount(needsPrice)} without a price
+              </Link>
+            )}
+            .
+          </Notice>
+        </div>
+      )}
+    </Card>
   )
 }
 

@@ -40,6 +40,16 @@ type dashboardResponse struct {
 	ReadyToMark       int64                 `json:"readyToMark"`       // growing, in a sellable pot, priced
 	NeedsPrice        int64                 `json:"needsPrice"`        // growing, in a sellable pot, no price yet
 	PotSizes          []potSizePipelineJSON `json:"potSizes"`          // smallest first: the growth pipeline
+	Profit            *possibleProfitJSON   `json:"profit,omitempty"`  // only for roles with financials.view
+}
+
+// possibleProfitJSON is what selling everything for sale now would earn. Plants missing a cost or a
+// price are left out of the first three.
+type possibleProfitJSON struct {
+	Plants     int64 `json:"plants"`
+	CostCents  int64 `json:"costCents"`
+	ValueCents int64 `json:"valueCents"`
+	NeedsCost  int64 `json:"needsCost"` // for sale, but their batch has no cost
 }
 
 type last30DaysJSON struct {
@@ -57,7 +67,8 @@ type potSizePipelineJSON struct {
 
 // dashboard handles GET /dashboard.
 func (h handler) dashboard(c *gin.Context) {
-	d, err := h.store.Dashboard(c.Request.Context(), organization.CurrentAccess(c).OrganizationID)
+	access := organization.CurrentAccess(c)
+	d, err := h.store.Dashboard(c.Request.Context(), access.OrganizationID)
 	if err != nil {
 		web.FailInternal(c, err)
 		return
@@ -72,6 +83,14 @@ func (h handler) dashboard(c *gin.Context) {
 	}
 	for i, ps := range d.PotSizes {
 		response.PotSizes[i] = potSizePipelineJSON(ps)
+	}
+	if organization.Has(access.Role, organization.FinancialsView) {
+		response.Profit = &possibleProfitJSON{
+			Plants:     d.Readiness.ProfitPlants,
+			CostCents:  d.Readiness.ProfitCostCents,
+			ValueCents: d.Readiness.ProfitValueCents,
+			NeedsCost:  d.Readiness.NeedsCost,
+		}
 	}
 	c.JSON(http.StatusOK, response)
 }

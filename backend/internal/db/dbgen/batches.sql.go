@@ -215,7 +215,7 @@ LEFT JOIN variegations v ON v.id = b.variegation_id
 LEFT JOIN plants p ON p.batch_id = b.id
 WHERE b.organization_id = $1
 GROUP BY b.id, pn.full_name, v.name
-ORDER BY b.received_on DESC, b.id DESC
+ORDER BY lower(pn.full_name), lower(v.name) NULLS FIRST, b.received_on DESC, b.id DESC
 `
 
 type ListBatchesRow struct {
@@ -240,7 +240,8 @@ type ListBatchesRow struct {
 	DiscardedCount int64
 }
 
-// Newest first, with how many of the batch's plants are in each status.
+// A to Z by plant, plain before variegated and newest first within a plant, with how many of the
+// batch's plants are in each status.
 func (q *Queries) ListBatches(ctx context.Context, organizationID int64) ([]ListBatchesRow, error) {
 	rows, err := q.db.Query(ctx, listBatches, organizationID)
 	if err != nil {
