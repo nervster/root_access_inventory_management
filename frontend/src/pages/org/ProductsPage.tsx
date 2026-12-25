@@ -4,7 +4,7 @@ import { useMembership, useProductActions, useProducts } from '../../api/hooks'
 import { can } from '../../api/roles'
 import { Permissions, type ProductDto, type VariantDto } from '../../api/types'
 import { ProductHistory } from '../../components/ProductHistory'
-import { CustomPhotosEditor, ProductImagePicker, ProductImageStrip } from '../../components/ProductImages'
+import { CustomPhotosEditor, ProductImagePicker, ProductPhotoSection } from '../../components/ProductImages'
 import { Badge, Button, Card, ErrorBanner, Field, Input, Loading, Notice, PageHeader } from '../../components/ui'
 import { dollarsToCents, formatMoney } from '../../lib/format'
 
@@ -56,7 +56,7 @@ function ProductCard({ orgId, product, canSell }: { orgId: number; product: Prod
   const actions = useProductActions(orgId)
   const [editingPot, setEditingPot] = useState<number | null>(null)
   const [editingDetails, setEditingDetails] = useState(false)
-  // One image panel open at a time: choosing plant photos, or the custom photos.
+  // One image panel open at a time: choosing Option Photos, or editing the Profile Photos (custom).
   const [imagePanel, setImagePanel] = useState<'chosen' | 'custom' | null>(null)
   const stock = product.variants.reduce((sum, v) => sum + v.stock, 0)
 
@@ -94,10 +94,10 @@ function ProductCard({ orgId, product, canSell }: { orgId: number; product: Prod
           {canSell && (
             <div className="flex flex-wrap gap-1">
               <Button variant="ghost" onClick={() => setImagePanel('custom')}>
-                Custom photos
+                Profile Photos
               </Button>
               <Button variant="ghost" onClick={() => setImagePanel('chosen')}>
-                Choose images
+                Option Photos
               </Button>
               <Button variant="ghost" onClick={() => setEditingDetails(true)}>
                 Edit details
@@ -107,12 +107,19 @@ function ProductCard({ orgId, product, canSell }: { orgId: number; product: Prod
         </div>
       )}
 
-      {imagePanel === 'chosen' ? (
-        <ProductImagePicker orgId={orgId} product={product} onDone={() => setImagePanel(null)} />
-      ) : imagePanel === 'custom' ? (
+      {imagePanel === 'custom' ? (
         <CustomPhotosEditor orgId={orgId} product={product} onDone={() => setImagePanel(null)} />
       ) : (
-        <ProductImageStrip product={product} />
+        <ProductPhotoSection title="Profile Photos" hint="The first is the main picture customers see on the front page." photos={product.customPhotos} />
+      )}
+      {imagePanel === 'chosen' ? (
+        <ProductImagePicker orgId={orgId} product={product} onDone={() => setImagePanel(null)} />
+      ) : (
+        <ProductPhotoSection
+          title="Option Photos"
+          hint="The latest photo of each plant for sale (up to 30). Sold plants drop off automatically."
+          photos={product.images.map((image) => ({ id: image.photoId, viewUrl: image.viewUrl }))}
+        />
       )}
 
       <ErrorBanner error={actions.removePrice.error} />

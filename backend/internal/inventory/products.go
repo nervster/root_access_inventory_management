@@ -300,11 +300,15 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-// --- Product images: chosen, in order, from photos of the product's plants ---
+// --- Product images ("Option Photos"): photos of the product's plants, in order ---
+//
+// Triggers keep them filled in with each for-sale plant's latest photo (migration 00040); staff can
+// change them here.
 
-const maxProductImages = 20
+// maxProductImages matches add_option_photo in migration 00040.
+const maxProductImages = 30
 
-var ErrPhotoNotEligible = errors.New("images must be photos of this product's plants, each listed once")
+var ErrPhotoNotEligible = errors.New("images must be photos of this product's growing or for-sale plants, each listed once")
 
 // ProductPhotoCandidates lists the photos that can be the product's images (photos of plants with
 // its name and variegation), newest first. It fails with ErrNotFound.

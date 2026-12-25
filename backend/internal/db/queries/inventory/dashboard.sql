@@ -15,11 +15,18 @@ WHERE organization_id = @organization_id;
 -- name: SaleReadiness :one
 -- Plants in a sellable pot: growing ones that could be marked for sale now, for-sale ones whose SKU
 -- still has no price, and the total price of everything for sale (priced ones only).
+-- The profit_ columns cover only for-sale plants with both a price and a batch cost, so that value
+-- minus cost is a real profit; a plant with an unknown cost would otherwise count as all profit.
 SELECT count(*) FILTER (WHERE p.status = 'growing') AS ready_to_mark,
        count(*) FILTER (WHERE p.status = 'for_sale' AND pv.price_cents IS NULL) AS needs_price,
-       coalesce(sum(pv.price_cents) FILTER (WHERE p.status = 'for_sale'), 0)::bigint AS for_sale_value_cents
+       coalesce(sum(pv.price_cents) FILTER (WHERE p.status = 'for_sale'), 0)::bigint AS for_sale_value_cents,
+       count(*) FILTER (WHERE p.status = 'for_sale' AND b.unit_cost_cents IS NULL) AS needs_cost,
+       count(*) FILTER (WHERE p.status = 'for_sale' AND pv.price_cents IS NOT NULL AND b.unit_cost_cents IS NOT NULL) AS profit_plants,
+       coalesce(sum(pv.price_cents) FILTER (WHERE p.status = 'for_sale' AND b.unit_cost_cents IS NOT NULL), 0)::bigint AS profit_value_cents,
+       coalesce(sum(b.unit_cost_cents) FILTER (WHERE p.status = 'for_sale' AND pv.price_cents IS NOT NULL), 0)::bigint AS profit_cost_cents
 FROM plants p
 JOIN pot_sizes ps ON ps.id = p.pot_size_id AND ps.sellable
+JOIN batches b ON b.id = p.batch_id
 LEFT JOIN products pr ON pr.organization_id = p.organization_id
                      AND pr.plant_name_id = p.plant_name_id
                      AND pr.variegation_id IS NOT DISTINCT FROM p.variegation_id

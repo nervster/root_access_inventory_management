@@ -18,7 +18,8 @@ cookies and no identity.
 ## How it looks
 
 - The product page is still one product per plant (name + variegation), with one variant per pot size (the
-  SKU). Its gallery is the product's own images: the **grown form**, chosen in Plant Stock.
+  SKU). Its gallery is the product's own images: its Profile Photos (the **grown form**), then its Option
+  Photos (the latest photo of each plant for sale, any pot size, up to 30).
 - When the shopper picks a pot size, the page shows **one photo per plant** in stock for that SKU: the
   plant's latest photo. They tap one or more, then add them to the cart.
 - Each chosen plant is its own cart line, quantity 1.

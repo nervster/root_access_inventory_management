@@ -47,8 +47,8 @@ func TestProductImages(t *testing.T) {
 	var barcodes []string
 	for _, c := range candidates {
 		barcodes = append(barcodes, c.Barcode)
-		if c.Chosen || c.ViewURL == "" {
-			t.Errorf("candidate %+v, want a view link and not chosen yet", c)
+		if c.Chosen != (c.ID != first.ID) || c.ViewURL == "" {
+			t.Errorf("candidate %+v, want a view link, and each plant's latest photo chosen already", c)
 		}
 	}
 	if len(candidates) != 3 || strings.Join(barcodes, ",") != "IT-ABDS-000002,IT-ABDS-000001,IT-ABDS-000001" {
@@ -77,7 +77,7 @@ func TestProductImages(t *testing.T) {
 	// Refused: another plant's photo, a photo twice, too many, Staff (listings.manage).
 	n.setImages("owner", product.ID, []int64{first.ID, pollyPhoto.ID}, 400)
 	n.setImages("owner", product.ID, []int64{first.ID, first.ID}, 400)
-	n.setImages("owner", product.ID, make([]int64, 21), 400)
+	n.setImages("owner", product.ID, make([]int64, 31), 400)
 	n.setImages("staff", product.ID, []int64{first.ID}, 403)
 	n.expect("owner", "PUT", fmt.Sprintf("/api/orgs/{org}/products/%d/photos", product.ID), `{}`, 400) // photoIds missing
 	if got := imageIDs(n.product(dragonScale)); len(got) != 3 {
@@ -95,4 +95,80 @@ func TestProductImages(t *testing.T) {
 		t.Errorf("images = %#v after clearing, want an empty list", got)
 	}
 	n.expect("rival", "GET", fmt.Sprintf("/api/orgs/{org}/products/%d/photo-candidates", product.ID), "", 404)
+}
+
+func TestOptionPhotosFillThemselvesIn(t *testing.T) {
+	n := newRepotNursery(t)
+	images := func(want ...int64) {
+		t.Helper()
+		if got := imageIDs(n.product(dragonScale)); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("option photos = %v, want %v", got, want)
+		}
+	}
+	upload := func(barcode string) int64 {
+		photo, _ := n.uploadPhoto(barcode, "image/jpeg", 1000, 201)
+		return photo.ID
+	}
+	n.repot(fmt.Sprintf(`{"potSizeId":%d,"batchId":%d}`, n.small.ID, n.batch.ID), 200)
+
+	// Photographed while growing: they appear when the plants go on sale, which also creates the product.
+	one, two := upload("IT-ABDS-000001"), upload("IT-ABDS-000002")
+	growing := upload("IT-ABDS-000004")
+	n.markForSale(`{"barcodes":["IT-ABDS-000001","IT-ABDS-000002","IT-ABDS-000003"]}`, 200)
+	images(one, two)
+	// Photographed once for sale: added last. A newer photo takes the older one's place.
+	three := upload("IT-ABDS-000003")
+	images(one, two, three)
+	newOne := upload("IT-ABDS-000001")
+	images(newOne, two, three)
+	// Deleting it brings the previous one back.
+	n.expect("staff", "DELETE", fmt.Sprintf("/api/orgs/{org}/photos/%d", newOne), "", 204)
+	images(two, three, one)
+
+	// A growing plant's photo can be chosen by hand, and a new photo of that plant leaves the choice alone.
+	product := n.product(dragonScale)
+	n.setImages("owner", product.ID, []int64{growing, one, two, three}, 200)
+	upload("IT-ABDS-000004")
+	images(growing, one, two, three)
+
+	// Sold, discarded and taken off sale all drop off, and the sold one can't be put back.
+	if _, err := n.db.Exec(t.Context(), "UPDATE plants SET status = 'sold' WHERE barcode = 'IT-ABDS-000001'"); err != nil {
+		t.Fatal(err)
+	}
+	images(growing, two, three)
+	n.setImages("owner", product.ID, []int64{one}, 400)
+	n.expect("staff", "POST", "/api/orgs/{org}/plants/discard", `{"barcodes":["IT-ABDS-000002"]}`, 200)
+	images(growing, three)
+	n.expect("owner", "POST", "/api/orgs/{org}/plants/unmark-for-sale", `{"barcodes":["IT-ABDS-000003"]}`, 200)
+	images(growing)
+
+	// Removed by hand stays removed, until the plant gets another photo.
+	n.markForSale(`{"barcodes":["IT-ABDS-000003"]}`, 200)
+	images(growing, three)
+	n.setImages("owner", product.ID, []int64{}, 200)
+	images()
+	images(upload("IT-ABDS-000003"))
+}
+
+func TestOptionPhotosWhenFull(t *testing.T) {
+	n := newRepotNursery(t)
+	batch := n.receiveBatch("staff", fmt.Sprintf(`{"plantNameId":%d,"potSizeId":%d,"quantity":32,"receivedOn":"2026-10-02"}`,
+		n.plantNameID(dragonScale), n.small.ID), 201)
+	for _, plant := range batch.Plants {
+		n.uploadPhoto(plant.Barcode, "image/jpeg", 1000, 201)
+	}
+	n.markForSale(fmt.Sprintf(`{"batchId":%d}`, batch.Batch.ID), 200)
+	before := imageIDs(n.product(dragonScale))
+	if len(before) != maxProductImages {
+		t.Fatalf("%d option photos for 32 plants, want %d", len(before), maxProductImages)
+	}
+	// Selling one makes room for a plant that didn't fit.
+	if _, err := n.db.Exec(t.Context(), `UPDATE plants SET status = 'sold'
+		WHERE id = (SELECT plant_id FROM plant_photos WHERE id = $1)`, before[0]); err != nil {
+		t.Fatal(err)
+	}
+	after := imageIDs(n.product(dragonScale))
+	if len(after) != maxProductImages || after[0] != before[1] {
+		t.Errorf("after a sale: %v, want the first gone and another plant added to %v", after, before)
+	}
 }
