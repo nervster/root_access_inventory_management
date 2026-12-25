@@ -54,7 +54,8 @@ JOIN plants p ON p.organization_id = pr.organization_id
              AND p.plant_name_id = pr.plant_name_id
              AND p.variegation_id IS NOT DISTINCT FROM pr.variegation_id
 JOIN plant_photos ph ON ph.plant_id = p.id
-WHERE pr.organization_id = $1 AND pr.id = $2 AND ph.id = ANY($3::bigint[])
+WHERE pr.organization_id = $1 AND pr.id = $2 AND p.status IN ('growing', 'for_sale')
+  AND ph.id = ANY($3::bigint[])
 `
 
 type CountEligibleProductPhotosParams struct {
@@ -229,7 +230,7 @@ JOIN plants p ON p.organization_id = pr.organization_id
              AND p.plant_name_id = pr.plant_name_id
              AND p.variegation_id IS NOT DISTINCT FROM pr.variegation_id
 JOIN plant_photos ph ON ph.plant_id = p.id
-WHERE pr.organization_id = $1 AND pr.id = $2
+WHERE pr.organization_id = $1 AND pr.id = $2 AND p.status IN ('growing', 'for_sale')
 ORDER BY ph.taken_at DESC, ph.id DESC
 LIMIT 200
 `
@@ -248,8 +249,8 @@ type ProductPhotoCandidatesRow struct {
 	Chosen     bool
 }
 
-// Photos that can be a product's images: of plants with the product's name and variegation, newest
-// first, and whether each is already chosen.
+// Photos that can be a product's images: of growing or for-sale plants with the product's name and
+// variegation (not ones sold, ordered or discarded), newest first, and whether each is already chosen.
 func (q *Queries) ProductPhotoCandidates(ctx context.Context, arg ProductPhotoCandidatesParams) ([]ProductPhotoCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, productPhotoCandidates, arg.OrganizationID, arg.ProductID)
 	if err != nil {

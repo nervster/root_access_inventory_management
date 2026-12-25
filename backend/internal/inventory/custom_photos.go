@@ -18,15 +18,15 @@ import (
 	"github.com/nervster/root_access_inventory_management/backend/internal/platform/web"
 )
 
-// Custom product photos (issue #65): photos uploaded for a product as a whole, not of one plant. On
+// Custom product photos (issue #65; "Profile Photos" on the Products page): photos uploaded for a product as a whole, not of one plant. On
 // Shopify they come first among the product's images (shopify.imagesToSync), so the first one is the
 // listing's main picture.
 
-// maxCustomPhotos per product. With the 20 chosen plant photos, that's 30 images on Shopify at most.
+// maxCustomPhotos per product. With the 30 Option Photos, that's 40 images on Shopify at most.
 const maxCustomPhotos = 10
 
 var (
-	ErrTooManyCustomPhotos = fmt.Errorf("a product can have at most %d custom photos", maxCustomPhotos)
+	ErrTooManyCustomPhotos = fmt.Errorf("a product can have at most %d Profile Photos", maxCustomPhotos)
 	ErrCustomPhotoOrder    = errors.New("photoIds must list each of the product's custom photos once")
 )
 

@@ -16,6 +16,7 @@ import (
 func (s *shopTest) photographPlant(barcode, name string, takenAt time.Time) string {
 	s.t.Helper()
 	key := fmt.Sprintf("orgs/%d/plants/%s/%s.jpg", s.org.ID, barcode, name)
+	s.photos.files[key] = name // for-sale plants' photos are sent to the store
 	_, err := s.db.Exec(s.t.Context(), `
 		INSERT INTO plant_photos (organization_id, plant_id, storage_key, taken_at)
 		SELECT organization_id, id, $2, $3 FROM plants WHERE barcode = $1`, barcode, key, takenAt)

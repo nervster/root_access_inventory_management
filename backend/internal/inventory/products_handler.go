@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -447,7 +448,7 @@ func (h handler) setProductPhotos(c *gin.Context) {
 		return
 	}
 	if len(req.PhotoIDs) > maxProductImages {
-		web.Fail(c, http.StatusBadRequest, "at most 20 images")
+		web.Fail(c, http.StatusBadRequest, fmt.Sprintf("at most %d images", maxProductImages))
 		return
 	}
 
