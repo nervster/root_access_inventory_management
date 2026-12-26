@@ -1,7 +1,7 @@
 import QRCode from 'qrcode'
 import { useMemo, useState, type CSSProperties } from 'react'
-import { useParams } from 'react-router'
-import { useBatch, useMembership } from '../../api/hooks'
+import { useLocation, useParams, useSearchParams } from 'react-router'
+import { useBatchesWithPlants, useMembership } from '../../api/hooks'
 import type { BatchDto, PlantDto } from '../../api/types'
 import { NotFound } from '../../components/Guards'
 import { LabelPrinter } from '../../components/LabelPrinter'
@@ -14,6 +14,9 @@ import { Button, ErrorBanner, Field, Input, LinkButton, Loading, Select } from '
 const perPage = 30
 
 type Layout = 'roll' | 'letter'
+
+/** One label: a plant and the batch it came in. */
+type PlantLabel = { plant: PlantDto; batch: BatchDto }
 
 // Remembered per computer, so the one with the label printer opens on the label layout. Storage can
 // be blocked (private mode, browser settings); the page still works without it.
@@ -37,41 +40,53 @@ function saveLayout(layout: Layout) {
 
 // The Niimbot phone app can't be reached from a phone's browser, but it can import a spreadsheet as a
 // label data source, one label per row.
-function downloadExcel(plants: PlantDto[], batch: BatchDto) {
+function downloadExcel(labels: PlantLabel[], name: string) {
   const rows = [
     ['Barcode', 'Plant', 'Batch', 'Received'],
-    ...plants.map((p) => [p.barcode, `${p.plantName}${p.variegation ? ` ${p.variegation}` : ''}`, batch.code, formatReceived(batch.receivedOn)]),
+    ...labels.map(({ plant: p, batch }) => [p.barcode, `${p.plantName}${p.variegation ? ` ${p.variegation}` : ''}`, batch.code, formatReceived(batch.receivedOn)]),
   ]
   const blob = new Blob([new Uint8Array(buildXlsx(rows))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `labels-${batch.code}.xlsx`
+  a.download = `labels-${name}.xlsx`
   a.click()
   URL.revokeObjectURL(url)
 }
 
 /**
- * Printable barcode labels for a batch's living plants. Rendered outside the app's layout so only
+ * Printable barcode labels for the living plants of one batch (/batches/7/labels) or several, one batch
+ * after another (/labels?batches=7,9, from the Batches page). Rendered outside the app's layout so only
  * the labels print. Each label: a QR code holding just the barcode, the barcode text, and the plant.
  */
 export function LabelsPage() {
   const params = useParams()
   const orgId = Number(params.orgId)
   const membership = useMembership(orgId)
-  const batch = useBatch(orgId, Number(params.batchId))
+  const [searchParams] = useSearchParams()
+  // Where the Batches page was (its search and sort), to go back to.
+  const from: unknown = useLocation().state?.from
+  const listed = params.batchId ?? searchParams.get('batches') ?? ''
+  const batchIds = [...new Set(listed.split(',').map(Number))].filter((id) => Number.isInteger(id) && id > 0)
+  const batches = useBatchesWithPlants(orgId, batchIds)
   const [skip, setSkip] = useState('0')
   const [layout, setLayout] = useState<Layout>(loadLayout)
   const roll = layout === 'roll'
 
   if (!membership) return <NotFound message="You're not a member of this nursery." />
-  if (batch.isPending) return <Loading />
-  if (batch.error) return <ErrorBanner error={batch.error} />
+  if (batchIds.length === 0) return <NotFound message="No batches chosen. Choose them on the Batches page." />
+  if (batches.error) return <ErrorBanner error={batches.error} />
+  if (!batches.data) return <Loading />
 
-  const plants = batch.data.plants.filter((p) => p.status === 'growing' || p.status === 'for_sale')
+  const labels: PlantLabel[] = batches.data.flatMap(({ batch, plants }) =>
+    plants.filter((p) => p.status === 'growing' || p.status === 'for_sale').map((plant) => ({ plant, batch })),
+  )
+  const codes = batches.data.map(({ batch }) => batch.code)
+  const several = codes.length > 1
+  const batchesPath = `/orgs/${orgId}/batches`
   // Blank spots first, so a partly used sticker sheet can be reused.
   const blanks = roll ? 0 : Math.min(Math.max(Number(skip) || 0, 0), perPage - 1)
-  const cells: (PlantDto | null)[] = [...Array<null>(blanks).fill(null), ...plants]
+  const cells: (PlantLabel | null)[] = [...Array<null>(blanks).fill(null), ...labels]
   const pages = Array.from({ length: Math.ceil(cells.length / perPage) }, (_, i) => cells.slice(i * perPage, (i + 1) * perPage))
 
   return (
@@ -82,8 +97,9 @@ export function LabelsPage() {
         {/* Its own row: beside the controls it was squeezed down to a word per line. */}
         <div className="w-full">
           <h1 className="text-lg font-semibold">
-            Labels for {batch.data.batch.code} · {plants.length} plant{plants.length === 1 ? '' : 's'}
+            Labels for {several ? `${codes.length} batches` : codes[0]} · {labels.length} plant{labels.length === 1 ? '' : 's'}
           </h1>
+          {several && <p className="text-sm">In this order: {codes.join(', ')}</p>}
           <p className="text-sm text-stone-600">
             {roll
               ? 'In the print dialog, choose the Niimbot printer, paper size 50 × 30 mm, margins None, scale 100%.'
@@ -114,20 +130,20 @@ export function LabelsPage() {
           </div>
         )}
         <Button onClick={() => window.print()}>Print</Button>
-        <Button variant="secondary" onClick={() => downloadExcel(plants, batch.data.batch)}>
+        <Button variant="secondary" onClick={() => downloadExcel(labels, several ? `${codes.length}-batches` : codes[0])}>
           Export Excel
         </Button>
-        <LinkButton variant="secondary" to={`/orgs/${orgId}/batches/${batch.data.batch.id}`}>
+        <LinkButton variant="secondary" to={params.batchId ? `${batchesPath}/${params.batchId}` : `${batchesPath}${typeof from === 'string' ? from : ''}`}>
           Back
         </LinkButton>
         {roll && (
           <div className="w-full">
             <LabelPrinter
-              labels={plants.map((p) => ({
+              labels={labels.map(({ plant: p, batch }) => ({
                 barcode: p.barcode,
                 name: `${p.plantName}${p.variegation ? ` ${p.variegation}` : ''}`,
-                batchCode: batch.data.batch.code,
-                receivedOn: batch.data.batch.receivedOn,
+                batchCode: batch.code,
+                receivedOn: batch.receivedOn,
               }))}
             />
           </div>
@@ -135,13 +151,13 @@ export function LabelsPage() {
       </div>
 
       {roll
-        ? plants.map((plant) => (
+        ? labels.map(({ plant, batch }) => (
             // One label per page. The last one has no page break after it, or a blank label could feed.
             <section
               key={plant.id}
               className="mx-auto mb-6 box-border h-[30mm] w-[50mm] overflow-hidden break-after-page border border-dashed border-stone-300 print:mb-0 print:border-0 print:last:break-after-auto"
             >
-              <RollLabel plant={plant} batch={batch.data.batch} />
+              <RollLabel plant={plant} batch={batch} />
             </section>
           ))
         : pages.map((page, i) => (
@@ -150,7 +166,7 @@ export function LabelsPage() {
               className="mx-auto mb-6 box-border grid h-[11in] w-[8.5in] break-after-page content-start border border-dashed border-stone-300 px-[0.1875in] pt-[0.5in] print:mb-0 print:border-0"
               style={{ gridTemplateColumns: 'repeat(3, 2.625in)', gridAutoRows: '1in', columnGap: '0.125in' }}
             >
-              {page.map((plant, j) => (plant ? <Label key={plant.id} plant={plant} batch={batch.data.batch} /> : <div key={`blank-${j}`} />))}
+              {page.map((label, j) => (label ? <Label key={label.plant.id} {...label} /> : <div key={`blank-${j}`} />))}
             </section>
           ))}
     </div>
