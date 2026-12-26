@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { useBatches, useMembership } from '../../api/hooks'
 import { can } from '../../api/roles'
 import { Permissions, type BatchDto } from '../../api/types'
-import { Badge, Button, Card, ErrorBanner, Input, LinkButton, Loading, PageHeader, Select } from '../../components/ui'
+import { Badge, Button, Card, ErrorBanner, Field, Input, LinkButton, Loading, PageHeader, Select } from '../../components/ui'
 import { formatDay, formatMoney } from '../../lib/format'
 
 type PlantCount = keyof BatchDto['plantCounts']
@@ -17,10 +17,14 @@ const COUNT_LABELS: [PlantCount, string][] = [
   ['discarded', 'discarded'],
 ]
 
-const NO_FILTERS = { q: '', status: '', source: '', cost: '' }
+// from and to: the days received, both included ("2026-10-06").
+const NO_FILTERS = { q: '', status: '', source: '', cost: '', from: '', to: '' }
 type Filters = typeof NO_FILTERS
 
-/** Every batch the nursery has received, A to Z by plant, with search and filters. */
+/** Numeric, so B-10000 comes after B-9999. */
+const byCode = (a: BatchDto, b: BatchDto) => a.code.localeCompare(b.code, 'en', { numeric: true })
+
+/** Every batch the nursery has received, A to Z by plant or in batch number order, with search and filters. */
 export function BatchesPage() {
   const orgId = Number(useParams().orgId)
   const membership = useMembership(orgId)
@@ -35,15 +39,21 @@ export function BatchesPage() {
     status: searchParams.get('status') ?? '',
     source: searchParams.get('source') ?? '',
     cost: searchParams.get('cost') ?? '',
+    from: searchParams.get('from') ?? '',
+    to: searchParams.get('to') ?? '',
   }))
-  const change = (changed: Partial<Filters>) => {
+  const [sort, setSort] = useState(() => searchParams.get('sort') ?? '')
+  const change = (changed: Partial<Filters>, nextSort = sort) => {
     const next = { ...filters, ...changed }
     setFilters(next)
-    setSearchParams(Object.entries(next).filter(([, value]) => value !== ''), { replace: true })
+    setSort(nextSort)
+    setSearchParams(Object.entries({ ...next, sort: nextSort }).filter(([, value]) => value !== ''), { replace: true })
   }
 
   const all = batches.data ?? []
-  const shown = all.filter((batch) => matches(batch, filters, seesCost))
+  const shown = all.filter((batch) => matches(batch, filters, seesCost)) // the API lists them A to Z by plant
+  if (sort === 'newest') shown.sort((a, b) => byCode(b, a))
+  if (sort === 'oldest') shown.sort(byCode)
   const sources = [...new Set(all.flatMap((b) => b.source ?? []))].sort((a, b) => a.localeCompare(b))
   const filtering = Object.values(filters).some((value) => value !== '')
 
@@ -98,6 +108,23 @@ export function BatchesPage() {
                 </Select>
               )}
             </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <Field label="Received from">
+                <Input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => change({ from: e.target.value })} />
+              </Field>
+              <Field label="Received to">
+                <Input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => change({ to: e.target.value })} />
+              </Field>
+              <div className="col-span-2 sm:col-span-1">
+                <Field label="Sort by">
+                  <Select value={sort} onChange={(e) => change({}, e.target.value)}>
+                    <option value="">Plant name, A to Z</option>
+                    <option value="newest">Batch number, newest first</option>
+                    <option value="oldest">Batch number, oldest first</option>
+                  </Select>
+                </Field>
+              </div>
+            </div>
           </div>
           <div className="flex min-h-10 items-center justify-between gap-2">
             <p role="status" className="text-sm text-stone-600 dark:text-stone-400">
@@ -129,13 +156,15 @@ export function BatchesPage() {
 }
 
 /** Every word typed must appear somewhere in the batch, in any order: "dragon lab" finds Dragon Scales from Lab X. */
-function matches(batch: BatchDto, { q, status, source, cost }: Filters, seesCost: boolean) {
+function matches(batch: BatchDto, { q, status, source, cost, from, to }: Filters, seesCost: boolean) {
   const text = [batch.plantName, batch.variegation, batch.code, batch.source, batch.notes].join(' ').toLowerCase()
   return (
     q.toLowerCase().split(/\s+/).every((word) => text.includes(word)) &&
     (status === '' || batch.plantCounts[status as PlantCount] > 0) &&
     (source === '' || batch.source === source) &&
-    (cost !== 'missing' || !seesCost || batch.unitCostCents == null)
+    (cost !== 'missing' || !seesCost || batch.unitCostCents == null) &&
+    (from === '' || batch.receivedOn >= from) &&
+    (to === '' || batch.receivedOn <= to)
   )
 }
 

@@ -50,7 +50,7 @@ online. Root Access HTX is the first nursery.
 - [x] Products and SKUs created by marking plants for sale; prices, title, description, product type, tags; live stock per SKU
 - [x] Photos from phones straight to S3; growth timeline per plant; ordered product images: Profile Photos (uploaded for the product, first on Shopify) and Option Photos (each for-sale plant's latest photo, filled in by triggers; sold plants drop off)
 - [x] Plant history (audit log) recorded by Postgres triggers, with who by name
-- [x] Batches listed A to Z, with search and filters (plant status, lab or seller); Owners see each batch's cost per plant
+- [x] Batches listed A to Z or by batch number, with search and filters (plant status, lab or seller, date received); Owners see each batch's cost per plant
 - [x] Dashboard: for-sale value, possible profit on it (Owner only), plants to mark for sale or price, growth pipeline by pot size
 - [ ] Reports: profit per plant, sales over time (Owner only), once sales arrive (Phase 3)
 - [x] Price and product change history: each SKU's price, SKUs added and removed, and title, description, type and tag edits, recorded by Postgres triggers with who by name; shown on each product
