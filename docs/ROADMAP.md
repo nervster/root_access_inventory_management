@@ -44,7 +44,7 @@ online. Root Access HTX is the first nursery.
 ### 2. Inventory: tissue culture → for sale
 - [x] Plant names: shared list (281 names, 6 variegations); nurseries add their own
 - [x] Pot sizes per nursery, each sellable or grow-on only (e.g. the Tissue Culture Cup)
-- [x] Receive batches: one plant per barcode (`RAH-ADF-000123`), with QR labels on Letter paper (Avery 5160) or 50 × 30 mm rolls for the Niimbot M2: printed from the computer, straight over Bluetooth from Chrome, or exported as a spreadsheet for the Niimbot app
+- [x] Receive batches: one plant per barcode (`RAH-ADF-000123`), with QR labels on Letter paper (Avery 5160) or 50 × 30 mm rolls for the Niimbot M2: printed from the computer, straight over Bluetooth from Chrome, or exported as a spreadsheet for the Niimbot app; for one batch or several at once
 - [x] Grow on: repot whole batches or scanned plants; discard with a reason; correct a plant's or a batch's name or variegation; plant notes; edit batch details
 - [x] Scan labels with the phone camera (or type / handheld scanner) and act on the scanned plants
 - [x] Products and SKUs created by marking plants for sale; prices, title, description, product type, tags; live stock per SKU

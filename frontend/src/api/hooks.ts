@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { shrinkPhoto } from '../lib/images'
 import { useApi } from './client'
@@ -262,6 +262,21 @@ export function usePotSizeActions(orgId: number) {
 export function useBatches(orgId: number) {
   const api = useApi()
   return useQuery({ queryKey: inventoryKeys.batches(orgId), queryFn: () => api<BatchDto[]>(`/orgs/${orgId}/batches`) })
+}
+
+/** Several batches with their plants, in the order asked for. data is set once every one has loaded. */
+export function useBatchesWithPlants(orgId: number, batchIds: number[]) {
+  const api = useApi()
+  return useQueries({
+    queries: batchIds.map((batchId) => ({
+      queryKey: inventoryKeys.batch(orgId, batchId),
+      queryFn: () => api<BatchWithPlantsDto>(`/orgs/${orgId}/batches/${batchId}`),
+    })),
+    combine: (results) => {
+      const loaded = results.flatMap((r) => r.data ?? [])
+      return { data: loaded.length === results.length ? loaded : undefined, error: results.find((r) => r.error)?.error ?? null }
+    },
+  })
 }
 
 export function useBatch(orgId: number, batchId: number) {
