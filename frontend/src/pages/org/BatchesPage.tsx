@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { useBatches, useMembership } from '../../api/hooks'
 import { can } from '../../api/roles'
@@ -51,10 +51,24 @@ export function BatchesPage() {
   }
 
   const all = batches.data ?? []
-  const shown = all.filter((batch) => matches(batch, filters, seesCost)) // the API lists them A to Z by plant
-  if (sort === 'newest') shown.sort((a, b) => byCode(b, a))
-  if (sort === 'oldest') shown.sort(byCode)
+  const sorted = [...all] // the API lists them A to Z by plant
+  if (sort === 'newest') sorted.sort((a, b) => byCode(b, a))
+  if (sort === 'oldest') sorted.sort(byCode)
+  const shown = sorted.filter((batch) => matches(batch, filters, seesCost))
   const sources = [...new Set(all.flatMap((b) => b.source ?? []))].sort((a, b) => a.localeCompare(b))
+
+  // Choosing batches to print labels for (null: not choosing). Chosen ones stay chosen while the search
+  // changes, so batches can be gathered from several searches. Labels print in the list's order.
+  const [chosen, setChosen] = useState<ReadonlySet<number> | null>(null)
+  const chosenBatches = sorted.filter((batch) => chosen?.has(batch.id))
+  const chosenLabels = chosenBatches.reduce((sum, batch) => sum + labelCount(batch), 0)
+  const printable = shown.filter((batch) => labelCount(batch) > 0)
+  const toggle = (id: number) => {
+    const next = new Set(chosen)
+    if (!next.delete(id)) next.add(id)
+    setChosen(next)
+  }
+
   const filtering = Object.values(filters).some((value) => value !== '')
 
   return (
@@ -130,11 +144,26 @@ export function BatchesPage() {
             <p role="status" className="text-sm text-stone-600 dark:text-stone-400">
               {filtering ? `${shown.length} of ${all.length}` : all.length} batch{all.length === 1 ? '' : 'es'}
             </p>
-            {filtering && (
-              <Button variant="ghost" onClick={() => change(NO_FILTERS)}>
-                Clear filters
-              </Button>
-            )}
+            <div className="flex flex-wrap justify-end gap-1">
+              {filtering && (
+                <Button variant="ghost" onClick={() => change(NO_FILTERS)}>
+                  Clear filters
+                </Button>
+              )}
+              {chosen ? (
+                <Button
+                  variant="secondary"
+                  disabled={printable.every((batch) => chosen.has(batch.id))}
+                  onClick={() => setChosen(new Set([...chosen, ...printable.map((batch) => batch.id)]))}
+                >
+                  Select all shown
+                </Button>
+              ) : (
+                <Button variant="secondary" onClick={() => setChosen(new Set())}>
+                  Print labels
+                </Button>
+              )}
+            </div>
           </div>
           {shown.length === 0 && (
             <Card>
@@ -147,10 +176,42 @@ export function BatchesPage() {
       <ul className="grid gap-3 sm:grid-cols-2">
         {shown.map((batch) => (
           <li key={batch.id}>
-            <BatchCard orgId={orgId} batch={batch} seesCost={seesCost} />
+            {chosen ? (
+              <BatchChoice batch={batch} checked={chosen.has(batch.id)} onToggle={() => toggle(batch.id)}>
+                <BatchSummary batch={batch} seesCost={seesCost} />
+              </BatchChoice>
+            ) : (
+              <Link to={`/orgs/${orgId}/batches/${batch.id}`} className={`block hover:border-emerald-600 ${cardClass}`}>
+                <BatchSummary batch={batch} seesCost={seesCost} />
+              </Link>
+            )}
           </li>
         ))}
       </ul>
+
+      {chosen && (
+        // Above the phone's bottom bar and its raised Scan button.
+        <div className="sticky bottom-24 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-300 bg-white p-3 shadow-lg sm:bottom-4 dark:border-stone-700 dark:bg-stone-900">
+          <p role="status" className="text-sm">
+            {chosenBatches.length === 0
+              ? 'Tick the batches to print labels for.'
+              : `${chosenBatches.length} batch${chosenBatches.length === 1 ? '' : 'es'} · ${chosenLabels} label${chosenLabels === 1 ? '' : 's'}`}
+          </p>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={() => setChosen(null)}>
+              Cancel
+            </Button>
+            {chosenBatches.length > 0 && (
+              <LinkButton
+                to={`/orgs/${orgId}/labels?batches=${chosenBatches.map((batch) => batch.id).join(',')}`}
+                state={{ from: searchParams.size > 0 ? `?${searchParams}` : '' }}
+              >
+                Continue to print
+              </LinkButton>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -168,14 +229,37 @@ function matches(batch: BatchDto, { q, status, source, cost, from, to }: Filters
   )
 }
 
-function BatchCard({ orgId, batch, seesCost }: { orgId: number; batch: BatchDto; seesCost: boolean }) {
+const cardClass = 'rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900'
+
+/** Labels are printed for living plants still for the nursery to grow or sell (as on the labels page). */
+const labelCount = (batch: BatchDto) => batch.plantCounts.growing + batch.plantCounts.forSale
+
+/** A batch as a tick box, while choosing what to print. */
+function BatchChoice({ batch, checked, onToggle, children }: { batch: BatchDto; checked: boolean; onToggle: () => void; children: ReactNode }) {
+  const none = labelCount(batch) === 0
+  return (
+    <label className={`flex gap-3 ${cardClass} ${none ? 'opacity-50' : 'cursor-pointer hover:border-emerald-600'} ${checked ? 'ring-2 ring-emerald-600' : ''}`}>
+      <input
+        type="checkbox"
+        className="mt-1 size-5 shrink-0 accent-emerald-700"
+        aria-label={`Print labels for ${batch.code}`}
+        checked={checked}
+        disabled={none}
+        onChange={onToggle}
+      />
+      <div className="min-w-0 flex-1">
+        {children}
+        {none && <p className="mt-1 text-xs text-stone-500">No growing or for-sale plants to label</p>}
+      </div>
+    </label>
+  )
+}
+
+function BatchSummary({ batch, seesCost }: { batch: BatchDto; seesCost: boolean }) {
   const counts = COUNT_LABELS.filter(([status]) => batch.plantCounts[status] > 0)
 
   return (
-    <Link
-      to={`/orgs/${orgId}/batches/${batch.id}`}
-      className="block rounded-xl border border-stone-200 bg-white p-4 shadow-sm hover:border-emerald-600 dark:border-stone-800 dark:bg-stone-900"
-    >
+    <>
       <p className="text-sm text-stone-500">
         {batch.code} · {formatDay(batch.receivedOn)}
         {batch.source && <> · {batch.source}</>}
@@ -200,6 +284,6 @@ function BatchCard({ orgId, batch, seesCost }: { orgId: number; batch: BatchDto;
       <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
         {counts.length > 0 ? counts.map(([status, label]) => `${batch.plantCounts[status]} ${label}`).join(' · ') : 'No plants'}
       </p>
-    </Link>
+    </>
   )
 }

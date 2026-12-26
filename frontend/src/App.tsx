@@ -46,6 +46,7 @@ export default function App() {
       <Route element={<RequireSignIn />}>
         {/* Outside the layout so only the labels print. */}
         <Route path="orgs/:orgId/batches/:batchId/labels" element={<LabelsPage />} />
+        <Route path="orgs/:orgId/labels" element={<LabelsPage />} />
         <Route element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="orgs/:orgId" element={<RequireMembership />}>
