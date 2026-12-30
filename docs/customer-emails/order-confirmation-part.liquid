@@ -1,0 +1,7 @@
+<p>We received your order. Your receipt is in this email.</p>
+{% if attributes["Pickup date"] != blank %}
+  <p><strong>Pickup time:</strong> {{ attributes["Pickup date"] | append: " 12:00" | date: "%A, %B %-d, %Y" }}, {{ attributes["Pickup window"] }}</p>
+{% endif %}
+<p><strong>Do not come to pick up your plants yet.</strong> We will send you an email when your plants are ready. It will give you your PIN and tell you how to pick up your plants.</p>
+<p>To see your order, change your pickup time, or cancel, go to <a href="https://rootaccesshtx.com/pages/my-pickup">My pickup</a>.</p>
+<p>Do you have a question? Reply to this email.</p>

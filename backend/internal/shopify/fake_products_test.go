@@ -94,6 +94,19 @@ func (f *fakeShopify) graphQL(w http.ResponseWriter, r *http.Request) {
 			findOrder()["metafields"].(map[string]string)[m["namespace"]+"."+m["key"]] = m["value"]
 		}
 		data = map[string]any{"orderUpdate": map[string]any{"userErrors": []gqlError{}}}
+	case strings.Contains(request.Query, "orderInvoiceSend("):
+		if f.invoiceFail != "" {
+			data = map[string]any{"orderInvoiceSend": map[string]any{"userErrors": []gqlError{{Message: f.invoiceFail}}}}
+			break
+		}
+		var variables struct {
+			ID    string
+			Email map[string]string
+		}
+		_ = json.Unmarshal(request.Variables, &variables)
+		variables.Email["id"] = variables.ID
+		f.invoiceEmails = append(f.invoiceEmails, variables.Email)
+		data = map[string]any{"orderInvoiceSend": map[string]any{"userErrors": []gqlError{}}}
 	case strings.Contains(request.Query, "orderCancel("):
 		if f.cancelRefusal != "" {
 			data = map[string]any{"orderCancel": map[string]any{"orderCancelUserErrors": []gqlError{{Message: f.cancelRefusal}}}}

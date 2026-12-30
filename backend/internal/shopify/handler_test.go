@@ -45,15 +45,17 @@ type fakeShopify struct {
 	uploads     map[string]string // staged uploads: resource URL → content
 	uploadCount int
 
-	orders      []map[string]any            // the store's orders, as the Admin API returns them
-	ordersError string                      // when set, the orders query fails with this message
-	lastSearch  string                      // the last orders query's search
-	fulfilled   map[string]bool             // orders fulfilled through the API, by ID (never notifying the customer)
-	prepared    map[string]bool             // orders prepared for pickup, by ID (Shopify emails the customer)
-	readyEmails int                         // "Ready for local pickup" emails Shopify would have sent
-	fulfillFail bool                        // when set, fulfillmentCreate fails
-	returns     map[string][]map[string]any // returns by order ID, as the Admin API returns them
-	refunds     map[string][]map[string]any // refunds by order ID
+	orders        []map[string]any            // the store's orders, as the Admin API returns them
+	ordersError   string                      // when set, the orders query fails with this message
+	lastSearch    string                      // the last orders query's search
+	fulfilled     map[string]bool             // orders fulfilled through the API, by ID (never notifying the customer)
+	prepared      map[string]bool             // orders prepared for pickup, by ID (Shopify emails the customer)
+	invoiceEmails []map[string]string         // emails sent with orderInvoiceSend, with the order's id
+	invoiceFail   string                      // when set, orderInvoiceSend fails with this message
+	readyEmails   int                         // "Ready for local pickup" emails Shopify would have sent
+	fulfillFail   bool                        // when set, fulfillmentCreate fails
+	returns       map[string][]map[string]any // returns by order ID, as the Admin API returns them
+	refunds       map[string][]map[string]any // refunds by order ID
 
 	emailWithheld bool   // when set, order emails come back withheld, as for an app without the Email field
 	cancelRefusal string // when set, orderCancel refuses with this message

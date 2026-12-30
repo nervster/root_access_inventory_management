@@ -1,53 +1,60 @@
 # Customer emails
 
-Shopify sends these emails, from the store's templates (Settings → Notifications). Plant Stock cannot edit
-the templates. It adds the data they need and triggers the "ready" email. Paste the wording below into the
-templates, with the logo from the theme (the Shopify template editor already shows the store logo and name
-from Settings → Notifications → Customize), and the store's contact email as the sender.
+Shopify sends these emails, from the store's templates (Settings → Notifications → Customer notifications).
+Plant Stock can't edit the templates, and keeps no customer emails: it adds the data they need to the Shopify
+order, and triggers some of them. The wording follows ASD-STE100 (short sentences, one instruction each).
 
 | Step | Shopify template | Who triggers it |
 |---|---|---|
 | Order received, with receipt | Order confirmation | Shopify, at checkout |
 | Order ready, with PIN and pickup time | Ready for local pickup | Plant Stock, when staff mark the order ready |
-| Order changed (customer moved the pickup time) | Order edited / none by default | Not sent yet: see below |
-| Order cancelled | Order cancelled | Shopify, when the order is cancelled |
+| Pickup time changed | Order invoice | Plant Stock, when the customer (My pickup) or staff (Orders) move it |
+| Order cancelled | Order cancelled | Shopify, when the order is cancelled on My pickup; or in Shopify's admin, if staff leave "notify customer" on |
 
-## What Plant Stock puts on the Shopify order
-- Metafield `plant_stock.locker_code`: the 4-digit PIN for the locker.
-- Metafield `plant_stock.lookup_url`: `https://rootaccesshtx.com/pages/my-pickup`.
-- Order attributes `Pickup date` and `Pickup window` (kept up to date when the time changes).
+Nothing is sent when an order is picked up.
 
-In the template use `{{ order.metafields.plant_stock.locker_code.value }}`,
-`{{ order.metafields.plant_stock.lookup_url.value }}` and `{{ order.attributes['Pickup date'] }}`,
-`{{ order.attributes['Pickup window'] }}`. Check these names in the Shopify template editor: the editor
-shows an error if one is wrong.
+## Setting up the templates
 
-## Wording for "Ready for local pickup" (ASD-STE100 style)
-> **Your plants are ready.**
-> Order {{ order.name }}
->
-> Pick up your plants on **{{ order.attributes['Pickup date'] }}**, in this time slot: **{{ order.attributes['Pickup window'] }}**.
->
-> **How to pick up**
-> 1. Go to the pickup box.
-> 2. Enter your PIN: **{{ order.metafields.plant_stock.locker_code.value }}**.
-> 3. Open the door and take your plants.
-> 4. Close the door.
->
-> Do not share your PIN.
->
-> To see your order, change your pickup time, or cancel, go to {{ order.metafields.plant_stock.lookup_url.value }}.
-> If you have a question, reply to this email.
+First set the logo in Settings → Notifications → Customize email templates, and check the sender email there:
+customers are told to reply to it. Then, for each template, choose **Edit code**:
 
-## Wording for "Order confirmation"
-> **We got your order.**
-> Order {{ order.name }}. Your receipt is below.
-> We will send you an email when your plants are ready. The email will show your PIN and how to pick up.
-> To see your order or change your pickup time, go to https://rootaccesshtx.com/pages/my-pickup.
+1. **Ready for local pickup**: replace all the code with
+   [`ready-for-pickup.liquid`](customer-emails/ready-for-pickup.liquid). Put the real pickup address where it
+   says `PUT YOUR PICKUP ADDRESS HERE`.
+2. **Order invoice**: keep Shopify's code. Paste
+   [`order-invoice-top.liquid`](customer-emails/order-invoice-top.liquid) above its first line, and add
+   `{% endif %}` below its last line. Invoices staff send themselves still look as they did.
+3. **Order confirmation**: keep Shopify's code (it's the receipt). Replace its introduction, the sentence under
+   the title, with [`order-confirmation-part.liquid`](customer-emails/order-confirmation-part.liquid).
+4. **Order cancelled**: the same, with
+   [`order-cancelled-part.liquid`](customer-emails/order-cancelled-part.liquid).
 
-## Not sent yet
-- **Change email.** Shopify has no template that is sent when an order's attributes change, and Plant Stock
-  keeps no customer email, so there is no automatic "pickup time changed" email. Options: use a Shopify Flow
-  workflow (not in this change), or have the My pickup page tell the customer the new time on screen.
-- **A second "ready" email** is not sent if staff mark an order not ready and then ready again: Shopify
-  already marked it prepared.
+The templates link to Root Access HTX's My pickup page; another nursery puts its own address there.
+
+## What the templates use
+
+Email templates don't name the order: it's `{{ name }}`, not `{{ order.name }}`
+([Shopify's reference](https://help.shopify.com/en/manual/fulfillment/setup/notifications/email-variables)).
+
+- `metafields.plant_stock.locker_code`: the 4-digit PIN, on the order once it's marked ready.
+- `attributes["Pickup date"]` (`2026-10-27`) and `attributes["Pickup window"]`: kept up to date when the time changes.
+  The templates add `12:00` before formatting the date, so a time zone can't shift it to the day before.
+- `custom_message`, in the pickup-changed email only: "Your pickup time changed. Your new pickup time is …". The
+  Order invoice template looks for its first sentence, so change it together with `pickupChangedMessage` in
+  `backend/internal/shopify/mypickup.go`.
+
+## Check with a real test order
+
+Shopify's reference doesn't say that Order invoice receives `custom_message`, or how that email behaves for an
+order that's already paid. So before relying on them, place a test order with your own email, then:
+
+1. Change its pickup time on My pickup: the email shows the new date and time slot, and doesn't look like a bill.
+2. Mark it ready in Plant Stock: the email shows the PIN, date and time slot.
+3. Change the time again: the email also shows the PIN.
+4. Cancel it: the cancelled email arrives.
+
+## Limits
+
+- A second "ready" email isn't sent if staff mark an order not ready and then ready again: Shopify already
+  marked it prepared.
+- Several changes close together may send one email, for the latest time, or one each.

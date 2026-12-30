@@ -388,7 +388,7 @@ func (h handler) changePickup(c *gin.Context) {
 			return err
 		}
 		slog.Info("customer changed their pickup time", "organization", orgID, "order", order.Name, "date", req.Date, "window", booking.WindowName)
-		return jobs.Enqueue(ctx, q, orgID, orders.JobUpdateOrderPickup, map[string]int64{"orderId": orderID})
+		return orders.EnqueuePickupChanged(ctx, q, orgID, orderID, booking.ID)
 	})
 	switch {
 	case errors.Is(err, errTooLate):
@@ -650,9 +650,86 @@ func (s *Store) UpdateOrderPickup(ctx context.Context, orgID, orderID int64) err
 	return nil
 }
 
-// lookupPageURL is where customers look up their order (the My pickup page in the theme). It's the
-// same for every order; Root Access HTX is the only nursery for now.
-const lookupPageURL = "https://rootaccesshtx.com/pages/my-pickup"
+// pickupChangedMessage starts the message of a pickup-changed email. The store's Order invoice template
+// looks for these words to show the new time instead of a bill (docs/customer-emails.md): change both
+// together.
+const pickupChangedMessage = "Your pickup time changed."
+
+const orderInvoiceSendMutation = `mutation SendPickupChanged($id: ID!, $email: EmailInput) {
+  orderInvoiceSend(id: $id, email: $email) { userErrors { field message } }
+}`
+
+func (s *Store) notifyPickupChangedJob(ctx context.Context, job jobs.Job) error {
+	var payload struct {
+		OrderID   int64 `json:"orderId"`
+		BookingID int64 `json:"bookingId"`
+	}
+	if err := json.Unmarshal(job.Payload, &payload); err != nil {
+		return err
+	}
+	return s.NotifyPickupChanged(ctx, job.OrganizationID, payload.OrderID, payload.BookingID)
+}
+
+// NotifyPickupChanged has Shopify email the customer the pickup time they were moved to (bookingID).
+// Shopify has no notification for that, so it's sent as the order's invoice email, with its own subject
+// and message. Nothing is sent if the order has moved again since (that move has its own job) or isn't
+// waiting for pickup any more. Sending is the last step, so a retry only follows a failed send.
+func (s *Store) NotifyPickupChanged(ctx context.Context, orgID, orderID, bookingID int64) error {
+	var order dbgen.Order
+	var booking dbgen.PickupBooking
+	err := db.InTenant(ctx, s.conn, orgID, func(q *dbgen.Queries) (err error) {
+		if order, err = q.GetOrder(ctx, dbgen.GetOrderParams{OrganizationID: orgID, ID: orderID}); err != nil {
+			return err
+		}
+		booking, err = q.OrderPickupBooking(ctx, dbgen.OrderPickupBookingParams{OrganizationID: orgID, OrderID: &orderID})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // the order is gone, or has no slot now (cancelled)
+	} else if err != nil {
+		return err
+	}
+	if booking.ID != bookingID || order.Status != "open" && order.Status != "ready_for_pickup" {
+		return nil
+	}
+	shop, token, err := s.accessToken(ctx, orgID)
+	if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrReconnect) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if shop != order.Shop {
+		return nil // connected to a different store now; the order belongs to the old one
+	}
+	details, err := s.OrderDetails(ctx, orgID, order.ShopifyOrderID)
+	if err != nil {
+		return err
+	}
+	if details == nil || details.Email == nil || *details.Email == "" {
+		slog.Info("pickup time changed, but the order has no email to tell", "organization", orgID, "order", order.Name)
+		return nil
+	}
+
+	email := map[string]string{
+		"subject": fmt.Sprintf("Your pickup time has changed (order %s)", order.Name),
+		"customMessage": fmt.Sprintf("%s Your new pickup time is %s, %s.",
+			pickupChangedMessage, booking.Date.Format("Monday, January 2, 2006"), booking.WindowName),
+	}
+	var data struct {
+		OrderInvoiceSend struct {
+			UserErrors []struct {
+				Message string `json:"message"`
+			} `json:"userErrors"`
+		} `json:"orderInvoiceSend"`
+	}
+	if err := s.app.GraphQL(ctx, shop, token, orderInvoiceSendMutation, map[string]any{"id": order.ShopifyOrderID, "email": email}, &data); err != nil {
+		return fmt.Errorf("email the new pickup time: %w", err)
+	}
+	if errs := data.OrderInvoiceSend.UserErrors; len(errs) > 0 {
+		return fmt.Errorf("email the new pickup time of %s: %s", order.Name, errs[0].Message)
+	}
+	return nil
+}
 
 const prepareForPickupMutation = `mutation PrepareForPickup($input: FulfillmentOrderLineItemsPreparedForPickupInput!) {
   fulfillmentOrderLineItemsPreparedForPickup(input: $input) { userErrors { field message } }
@@ -668,11 +745,10 @@ func (s *Store) notifyOrderReadyJob(ctx context.Context, job jobs.Job) error {
 	return s.NotifyOrderReady(ctx, job.OrganizationID, payload.OrderID)
 }
 
-// NotifyOrderReady has Shopify email the customer that the order is ready. It first puts what the email
-// needs on the Shopify order as metafields (plant_stock.locker_code and plant_stock.lookup_url, for the
-// "Ready for local pickup" template; the pickup time is already in the Pickup date and Pickup window
-// attributes), then marks the order's open fulfillment orders prepared for pickup, which makes Shopify
-// send that email. Safe to run twice: the metafields are overwritten, and a fulfillment order already
+// NotifyOrderReady has Shopify email the customer that the order is ready. It first puts the locker
+// code on the Shopify order as a metafield (plant_stock.locker_code, for the "Ready for local pickup"
+// template; the pickup time is already in the Pickup date and Pickup window attributes), then marks the order's open fulfillment orders prepared for pickup, which makes Shopify
+// send that email. Safe to run twice: the metafield is overwritten, and a fulfillment order already
 // prepared is no longer open, so the customer isn't emailed again.
 func (s *Store) NotifyOrderReady(ctx context.Context, orgID, orderID int64) error {
 	var order dbgen.Order
@@ -695,9 +771,6 @@ func (s *Store) NotifyOrderReady(ctx context.Context, orgID, orderID int64) erro
 		return nil // connected to a different store now; the order belongs to the old one
 	}
 
-	metafield := func(key, value string) map[string]string {
-		return map[string]string{"namespace": "plant_stock", "key": key, "type": "single_line_text_field", "value": value}
-	}
 	var updated struct {
 		OrderUpdate struct {
 			UserErrors []struct {
@@ -706,12 +779,12 @@ func (s *Store) NotifyOrderReady(ctx context.Context, orgID, orderID int64) erro
 		} `json:"orderUpdate"`
 	}
 	input := map[string]any{"id": order.ShopifyOrderID, "metafields": []map[string]string{
-		metafield("locker_code", order.LockerCode), metafield("lookup_url", lookupPageURL)}}
+		{"namespace": "plant_stock", "key": "locker_code", "type": "single_line_text_field", "value": order.LockerCode}}}
 	if err := s.app.GraphQL(ctx, shop, token, orderUpdateMutation, map[string]any{"input": input}, &updated); err != nil {
-		return fmt.Errorf("update order metafields: %w", err)
+		return fmt.Errorf("add the locker code: %w", err)
 	}
 	if errs := updated.OrderUpdate.UserErrors; len(errs) > 0 {
-		return fmt.Errorf("update order metafields %s: %s", order.Name, errs[0].Message)
+		return fmt.Errorf("add the locker code to %s: %s", order.Name, errs[0].Message)
 	}
 
 	var data struct {

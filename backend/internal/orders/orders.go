@@ -32,8 +32,12 @@ const JobFulfillOrder = "shopify.fulfill_order"
 // Pickup window attributes), so the admin and the order status page show it (internal/shopify).
 const JobUpdateOrderPickup = "shopify.update_order_pickup"
 
+// JobNotifyPickupChanged has Shopify email the customer their new pickup time (internal/shopify). Its
+// payload names the booking, so a job overtaken by a later change sends nothing.
+const JobNotifyPickupChanged = "shopify.notify_pickup_changed"
+
 // JobNotifyOrderReady tells Shopify an order is ready for pickup (internal/shopify): it adds the locker
-// code and the lookup link to the order, then Shopify emails the customer its "Ready for local pickup"
+// code to the order, then Shopify emails the customer its "Ready for local pickup"
 // notification.
 const JobNotifyOrderReady = "shopify.notify_order_ready"
 
@@ -179,10 +183,19 @@ func (h handler) markReady(c *gin.Context) {
 	h.changeStatus(c, h.store.MarkReady, "the order isn't waiting to be prepared")
 }
 
+// EnqueuePickupChanged queues what follows an order's move to another slot, bookingID: its Shopify order is
+// updated, and the customer emailed. Call it in the transaction that moves the order.
+func EnqueuePickupChanged(ctx context.Context, q *dbgen.Queries, orgID, orderID, bookingID int64) error {
+	if err := jobs.Enqueue(ctx, q, orgID, JobUpdateOrderPickup, map[string]int64{"orderId": orderID}); err != nil {
+		return err
+	}
+	return jobs.Enqueue(ctx, q, orgID, JobNotifyPickupChanged, map[string]int64{"orderId": orderID, "bookingId": bookingID})
+}
+
 // MovePickup moves an order still to collect to another pickup slot, as staff (agreed with the
 // customer: the lead time and booking range don't apply, a closed, ended or taken window does). Any
-// pickup problem is cleared, and the Shopify order's Pickup date and window follow (a job). It fails with
-// ErrNotFound, ErrWrongState (picked up or cancelled), or pickup's ErrNotFound, ErrClosed, ErrTooSoon or
+// pickup problem is cleared, the Shopify order's Pickup date and window follow, and Shopify emails the
+// customer the new time (jobs). It fails with ErrNotFound, ErrWrongState (picked up or cancelled), or pickup's ErrNotFound, ErrClosed, ErrTooSoon or
 // ErrTaken.
 func (s *Store) MovePickup(ctx context.Context, orgID, orderID int64, date time.Time, windowID int64, now time.Time) error {
 	return db.InTenant(ctx, s.conn, orgID, func(q *dbgen.Queries) error {
@@ -208,7 +221,7 @@ func (s *Store) MovePickup(ctx context.Context, orgID, orderID int64, date time.
 		}); err != nil {
 			return err
 		}
-		return jobs.Enqueue(ctx, q, orgID, JobUpdateOrderPickup, map[string]int64{"orderId": orderID})
+		return EnqueuePickupChanged(ctx, q, orgID, orderID, booking.ID)
 	})
 }
 
