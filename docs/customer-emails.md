@@ -45,6 +45,9 @@ Email templates don't name the order: it's `{{ name }}`, not `{{ order.name }}`
 
 ## Check with a real test order
 
+Shopify's preview uses a made-up order (#9999) with no PIN or time slot, so it shows the backup lines ("Reply to
+this email to get your PIN"). Only a real order marked ready in Plant Stock shows them.
+
 Shopify's reference doesn't say that Order invoice receives `custom_message`, or how that email behaves for an
 order that's already paid. So before relying on them, place a test order with your own email, then:
 

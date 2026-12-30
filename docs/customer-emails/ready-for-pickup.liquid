@@ -16,8 +16,12 @@
     {% endif %}
     <h1 style="margin:24px 0 4px; font-size:24px;">{{ email_title }}</h1>
     <p style="margin:0 0 20px; color:#57534e;">Order {{ name }}</p>
-    <p style="margin:0 0 8px;"><strong>Date:</strong> {{ attributes["Pickup date"] | append: " 12:00" | date: "%A, %B %-d, %Y" }}</p>
-    <p style="margin:0 0 8px;"><strong>Time slot:</strong> {{ attributes["Pickup window"] }}</p>
+    {% if attributes["Pickup date"] != blank and attributes["Pickup window"] != blank %}
+      <p style="margin:0 0 8px;"><strong>Date:</strong> {{ attributes["Pickup date"] | append: " 12:00" | date: "%A, %B %-d, %Y" }}</p>
+      <p style="margin:0 0 8px;"><strong>Time slot:</strong> {{ attributes["Pickup window"] }}</p>
+    {% else %}
+      <p style="margin:0 0 8px;"><strong>Time slot:</strong> You do not have a time slot yet. Reply to this email to get one.</p>
+    {% endif %}
     <p style="margin:0 0 20px;"><strong>Place:</strong> PUT YOUR PICKUP ADDRESS HERE</p>
     {% if pin != blank %}
       <div style="margin:0 0 20px; padding:16px; background:#f0fdf4; border-radius:8px; text-align:center;">
