@@ -3,11 +3,13 @@ package shopify
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nervster/root_access_inventory_management/backend/internal/orders"
 	"github.com/nervster/root_access_inventory_management/backend/internal/pickup"
+	"github.com/nervster/root_access_inventory_management/backend/internal/platform/jobs"
 )
 
 type myPickupResponse struct {
@@ -331,5 +333,109 @@ func TestMyPickupCancelSyncsStockOnceShopifyIsDone(t *testing.T) {
 	p.importOrders()
 	if n := p.waitingJobs(JobSyncStock, productID); n != 0 {
 		t.Errorf("%d stock syncs queued on re-reading the cancelled order, want 0", n)
+	}
+}
+
+func TestMarkReadyEmailsCustomerThroughShopify(t *testing.T) {
+	p := newPickupTest(t)
+	shopifyOrder, orderID := p.bookedOrder("#1001")
+	p.ordersRequest("staff", "POST", fmt.Sprintf("/orders/%d/ready", orderID), 204)
+	if p.waitingJobs(orders.JobNotifyOrderReady, 0) == 0 {
+		t.Fatal("no job queued to tell Shopify the order is ready")
+	}
+
+	var code string
+	if err := p.db.QueryRow(t.Context(), "SELECT locker_code FROM orders WHERE id = $1", orderID).Scan(&code); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // safe to run twice: one email
+		if err := p.store.NotifyOrderReady(t.Context(), p.org.ID, orderID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	metafields, _ := shopifyOrder["metafields"].(map[string]string)
+	if metafields["plant_stock.locker_code"] != code {
+		t.Errorf("metafields = %v, want the locker code %q", metafields, code)
+	}
+	if p.fake.readyEmails != 1 {
+		t.Errorf("ready emails = %d, want 1", p.fake.readyEmails)
+	}
+	if _, ok := shopifyOrder["customAttributes"].([]map[string]string); !ok {
+		t.Errorf("attributes = %v, want the pickup attributes kept", shopifyOrder["customAttributes"])
+	}
+}
+
+// pickupChangedJobs are the waiting pickup-changed jobs, oldest first.
+func (p *pickupTest) pickupChangedJobs() []jobs.Job {
+	p.t.Helper()
+	rows, err := p.db.Query(p.t.Context(), "SELECT payload FROM jobs WHERE organization_id = $1 AND kind = $2 ORDER BY id", p.org.ID, orders.JobNotifyPickupChanged)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer rows.Close()
+	var list []jobs.Job
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			p.t.Fatal(err)
+		}
+		list = append(list, jobFor(p.org.ID, orders.JobNotifyPickupChanged, payload))
+	}
+	return list
+}
+
+func TestPickupChangeEmailsCustomerThroughShopify(t *testing.T) {
+	p := newPickupTest(t)
+	shopifyOrder, orderID := p.bookedOrder("#1001")
+	rules, _ := p.slots.Rules(t.Context(), p.org.ID)
+	evening, nextDay := rules.Windows[2], p.date.AddDate(0, 0, 1)
+	run := func(job jobs.Job) error {
+		return p.store.JobHandlers()[orders.JobNotifyPickupChanged](t.Context(), job)
+	}
+
+	// The customer moves it, then staff do: two jobs, but only the latest time is emailed.
+	key := p.lookup("1001").Key
+	change := fmt.Sprintf(`{"key":%q,"date":%q,"windowId":%d}`, key, p.date.Format(time.DateOnly), evening.ID)
+	p.myPickup("/my-pickup/change", change, 200)
+	p.myPickup("/my-pickup/change", change, 200) // the slot it has: no second job
+	p.move("staff", orderID, nextDay, p.morning.ID, 204)
+	queued := p.pickupChangedJobs()
+	if len(queued) != 2 {
+		t.Fatalf("%d pickup-changed jobs, want one per change (2)", len(queued))
+	}
+
+	// A refused send fails the job, so it's retried.
+	p.fake.invoiceFail = "Shopify said no"
+	if err := run(queued[1]); err == nil {
+		t.Error("a refused email didn't fail the job")
+	}
+	p.fake.invoiceFail = ""
+	for _, job := range queued {
+		if err := run(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(p.fake.invoiceEmails) != 1 {
+		t.Fatalf("emails = %v, want one", p.fake.invoiceEmails)
+	}
+	email := p.fake.invoiceEmails[0]
+	want := pickupChangedMessage + " Your new pickup time is " + nextDay.Format("Monday, January 2, 2006") + ", " + p.morning.Name + "."
+	if email["id"] != shopifyOrder["id"] || email["customMessage"] != want || !strings.Contains(email["subject"], "#1001") {
+		t.Errorf("email = %v, want %q for #1001", email, want)
+	}
+
+	// No email address on the order: nothing to send, and nothing to retry.
+	shopifyOrder["email"] = nil
+	if err := run(queued[1]); err != nil {
+		t.Errorf("an order without an email: %v, want it skipped", err)
+	}
+	// Collected before the job ran: too late to tell them.
+	shopifyOrder["email"] = "jane@example.com"
+	p.ordersRequest("staff", "POST", fmt.Sprintf("/orders/%d/picked-up", orderID), 204)
+	if err := run(queued[1]); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.fake.invoiceEmails) != 1 {
+		t.Errorf("emails = %v, want no more", p.fake.invoiceEmails)
 	}
 }

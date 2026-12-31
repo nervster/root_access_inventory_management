@@ -186,8 +186,8 @@ email**, then sees their pickup time and can **change it** or **cancel the order
 - **Cancelling refunds the order in full automatically**: Plant Stock cancels it in Shopify with a refund to
   the original payment, and Shopify sends the customer its order-cancelled email. The plants go back on sale
   and the slot is freed.
-- Shopify doesn't email the customer about a changed time: the page confirms it, and Shopify's order status
-  page shows the new `Pickup date` and `Pickup window`.
+- Shopify emails the customer their new time (`docs/customer-emails.md`), the page confirms it, and
+  Shopify's order status page shows the new `Pickup date` and `Pickup window`.
 
 ## Proving it's their order
 The customer types the **order number** (`1042` or `#1042`) and the **email** they ordered with. Plant Stock

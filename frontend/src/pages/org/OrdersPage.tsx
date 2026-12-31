@@ -305,7 +305,7 @@ function MovePickupForm({ orgId, order, onDone }: { orgId: number; order: OrderD
         </div>
       )}
       <ErrorBanner error={calendar.error ?? movePickup.error} />
-      <p className="text-xs text-stone-500">Shopify’s copy of the order is updated too. Let the customer know the new time.</p>
+      <p className="text-xs text-stone-500">Shopify’s copy of the order is updated too. Shopify emails the customer the new time.</p>
     </form>
   )
 }
@@ -347,6 +347,9 @@ function OrderButtons({ orgId, order }: { orgId: number; order: OrderDto }) {
           </>
         )}
       </div>
+      {order.status === 'open' && (
+        <p className="text-xs text-stone-500">“Ready for pickup” has Shopify email the customer their locker code. The email can’t be taken back.</p>
+      )}
     </div>
   )
 }
